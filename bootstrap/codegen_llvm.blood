@@ -122,6 +122,16 @@ priv fn has_intrinsics(m: Module) -> bool {
     false
 }
 
+pub fn has_os_intrinsics(m: Module) -> bool {
+    for ii in 0..m.insts.len() {
+        let inst = m.insts[ii]
+        if inst.op == OpKind.Intrinsic && inst.a >= 41 {
+            return true
+        }
+    }
+    false
+}
+
 priv fn has_cli_intrinsics(m: Module) -> bool {
     for ii in 0..m.insts.len() {
         let inst = m.insts[ii]
@@ -158,11 +168,75 @@ priv fn emit_intrinsic_decls(mut out: std.bytes.Bytes) {
     out.push_str("declare i64 @fwrite(ptr, i64, i64, ptr) nounwind\n")
     out.push_str("declare i32 @fclose(ptr) nounwind\n")
     out.push_str("declare i32 @system(ptr) nounwind\n")
+    out.push_str("declare ptr @_popen(ptr, ptr) nounwind\n")
+    out.push_str("declare i32 @_pclose(ptr) nounwind\n")
+    out.push_str("declare i32 @QueryPerformanceCounter(ptr) nounwind\n")
+    out.push_str("declare i32 @QueryPerformanceFrequency(ptr) nounwind\n")
+    out.push_str("@.air_rb = private unnamed_addr constant [3 x i8] c\"rb\\00\"\n")
+    out.push_str("define internal i64 @__air_clock_ns() nounwind {\n")
+    out.push_str("entry:\n  %cp = alloca i64\n  %fp = alloca i64\n  call i32 @QueryPerformanceCounter(ptr %cp)\n  call i32 @QueryPerformanceFrequency(ptr %fp)\n  %c = load i64, ptr %cp\n  %f = load i64, ptr %fp\n  %q = udiv i64 %c, %f\n  %r = urem i64 %c, %f\n  %a = mul i64 %q, 1000000000\n  %b = mul i64 %r, 1000000000\n  %d = udiv i64 %b, %f\n  %ns = add i64 %a, %d\n  ret i64 %ns\n}\n\n")
     out.push_str("declare ptr @__acrt_iob_func(i32) nounwind\n")
     out.push_str("define internal ptr @__air_argv_at(i64 %i) nounwind readonly {\n")
     out.push_str("entry:\n  %ac = load i64, ptr @__air_argc\n  %ok = icmp ult i64 %i, %ac\n  br i1 %ok, label %v, label %n\n")
     out.push_str("v:\n  %av = load ptr, ptr @__air_argv\n  %p = getelementptr inbounds ptr, ptr %av, i64 %i\n  %s = load ptr, ptr %p\n  ret ptr %s\n")
     out.push_str("n:\n  ret ptr null\n}\n\n")
+}
+
+priv fn emit_os_decls(mut out: std.bytes.Bytes) {
+    out.push_str("declare i32 @MultiByteToWideChar(i32, i32, ptr, i32, ptr, i32) nounwind\n")
+    out.push_str("declare i32 @WideCharToMultiByte(i32, i32, ptr, i32, ptr, i32, ptr, ptr) nounwind\n")
+    out.push_str("declare ptr @FindFirstFileExW(ptr, i32, ptr, i32, ptr, i32) nounwind\n")
+    out.push_str("declare i32 @FindNextFileW(ptr, ptr) nounwind\n")
+    out.push_str("declare i32 @FindClose(ptr) nounwind\n")
+    out.push_str("declare i32 @GetFileAttributesExW(ptr, i32, ptr) nounwind\n")
+    out.push_str("declare i32 @GetFileAttributesW(ptr) nounwind\n")
+    out.push_str("declare i32 @CreateDirectoryW(ptr, ptr) nounwind\n")
+    out.push_str("declare i32 @DeleteFileW(ptr) nounwind\n")
+    out.push_str("declare i32 @RemoveDirectoryW(ptr) nounwind\n")
+    out.push_str("declare i32 @MoveFileExW(ptr, ptr, i32) nounwind\n")
+    out.push_str("declare i32 @GetLastError() nounwind\n")
+    out.push_str("declare void @Sleep(i32) nounwind\n")
+    out.push_str("declare void @GetSystemTimeAsFileTime(ptr) nounwind\n")
+    out.push_str("declare ptr @ShellExecuteW(ptr, ptr, ptr, ptr, ptr, i32) nounwind\n")
+    out.push_str("declare i32 @WSAStartup(i16, ptr) nounwind\n")
+    out.push_str("declare i64 @socket(i32, i32, i32) nounwind\n")
+    out.push_str("declare i32 @setsockopt(i64, i32, i32, ptr, i32) nounwind\n")
+    out.push_str("declare i32 @bind(i64, ptr, i32) nounwind\n")
+    out.push_str("declare i32 @listen(i64, i32) nounwind\n")
+    out.push_str("declare i64 @accept(i64, ptr, ptr) nounwind\n")
+    out.push_str("declare i32 @recv(i64, ptr, i32, i32) nounwind\n")
+    out.push_str("declare i32 @send(i64, ptr, i32, i32) nounwind\n")
+    out.push_str("declare i32 @closesocket(i64) nounwind\n")
+    out.push_str("declare i32 @select(i32, ptr, ptr, ptr, ptr) nounwind\n")
+    out.push_str("declare i32 @inet_addr(ptr) nounwind\n")
+    out.push_str("@__air_wsa = internal global i8 0\n")
+    out.push_str("@__air_verb_open = private unnamed_addr constant [5 x i16] [i16 111, i16 112, i16 101, i16 110, i16 0]\n")
+    out.push_str("define internal i64 @__air_ft_epoch(ptr %p) nounwind readonly {\n")
+    out.push_str("entry:\n  %lo = load i32, ptr %p, align 1\n  %hp = getelementptr inbounds i8, ptr %p, i64 4\n  %hi = load i32, ptr %hp, align 1\n  %lo64 = zext i32 %lo to i64\n  %hi64 = zext i32 %hi to i64\n  %hs = shl i64 %hi64, 32\n  %ft = or i64 %hs, %lo64\n  %sec = udiv i64 %ft, 10000000\n  %ok = icmp uge i64 %sec, 11644473600\n  br i1 %ok, label %sub, label %z\nsub:\n  %ep = sub i64 %sec, 11644473600\n  ret i64 %ep\nz:\n  ret i64 0\n}\n")
+    out.push_str("define internal i32 @__air_u8_to_w(ptr %src, ptr %dst, i32 %cap) nounwind {\n")
+    out.push_str("entry:\n  %n = call i32 @MultiByteToWideChar(i32 65001, i32 0, ptr %src, i32 -1, ptr %dst, i32 %cap)\n  ret i32 %n\n}\n")
+    out.push_str("define internal ptr @__air_dir_open(ptr %dir) nounwind {\n")
+    out.push_str("entry:\n  %dn = icmp eq ptr %dir, null\n  br i1 %dn, label %fail, label %go\ngo:\n  %wb = alloca [1024 x i16], align 2\n  %n = call i32 @__air_u8_to_w(ptr %dir, ptr %wb, i32 1020)\n  %ok = icmp sgt i32 %n, 1\n  br i1 %ok, label %app, label %fail\napp:\n  %len = sub i32 %n, 1\n  %li = zext i32 %len to i64\n  %lm1 = sub i64 %li, 1\n  %lp = getelementptr inbounds i16, ptr %wb, i64 %lm1\n  %lc = load i16, ptr %lp\n  %is_bs = icmp eq i16 %lc, 92\n  %is_fs = icmp eq i16 %lc, 47\n  %has_sl = or i1 %is_bs, %is_fs\n  br i1 %has_sl, label %star, label %slash\nslash:\n  %sp = getelementptr inbounds i16, ptr %wb, i64 %li\n  store i16 92, ptr %sp\n  %li2 = add i64 %li, 1\n  br label %star\nstar:\n  %pos = phi i64 [ %li, %app ], [ %li2, %slash ]\n  %tp = getelementptr inbounds i16, ptr %wb, i64 %pos\n  store i16 42, ptr %tp\n  %pos1 = add i64 %pos, 1\n  %np = getelementptr inbounds i16, ptr %wb, i64 %pos1\n  store i16 0, ptr %np\n  %it = call ptr @malloc(i64 608)\n  %in = icmp eq ptr %it, null\n  br i1 %in, label %fail, label %find\nfind:\n  %fd = getelementptr inbounds i8, ptr %it, i64 8\n  %h = call ptr @FindFirstFileExW(ptr %wb, i32 1, ptr %fd, i32 0, ptr null, i32 2)\n  %hi = ptrtoint ptr %h to i64\n  %bad = icmp eq i64 %hi, -1\n  br i1 %bad, label %fbad, label %fok\nfbad:\n  call void @free(ptr %it)\n  ret ptr null\nfok:\n  store ptr %h, ptr %it\n  %hf = getelementptr inbounds i8, ptr %it, i64 600\n  store i8 1, ptr %hf\n  ret ptr %it\nfail:\n  ret ptr null\n}\n")
+    out.push_str("define internal i64 @__air_dir_next(ptr %it, ptr %nb, ptr %mb) nounwind {\n")
+    out.push_str("entry:\n  %in = icmp eq ptr %it, null\n  br i1 %in, label %eof, label %loop\nloop:\n  %hf = getelementptr inbounds i8, ptr %it, i64 600\n  %hfv = load i8, ptr %hf\n  %is_f = icmp ne i8 %hfv, 0\n  br i1 %is_f, label %first, label %nxt\nfirst:\n  store i8 0, ptr %hf\n  br label %chk\nnxt:\n  %h = load ptr, ptr %it\n  %fdn = getelementptr inbounds i8, ptr %it, i64 8\n  %ok = call i32 @FindNextFileW(ptr %h, ptr %fdn)\n  %okb = icmp ne i32 %ok, 0\n  br i1 %okb, label %chk, label %eof\nchk:\n  %fd = getelementptr inbounds i8, ptr %it, i64 8\n  %ap = getelementptr inbounds i8, ptr %fd, i64 0\n  %attr = load i32, ptr %ap, align 4\n  %rep = and i32 %attr, 1024\n  %is_rep = icmp ne i32 %rep, 0\n  br i1 %is_rep, label %loop, label %dot\ndot:\n  %wn = getelementptr inbounds i8, ptr %fd, i64 44\n  %c0 = load i16, ptr %wn, align 2\n  %is_d0 = icmp eq i16 %c0, 46\n  br i1 %is_d0, label %d1, label %emit\nd1:\n  %p1 = getelementptr inbounds i16, ptr %wn, i64 1\n  %c1 = load i16, ptr %p1, align 2\n  %is_z1 = icmp eq i16 %c1, 0\n  br i1 %is_z1, label %loop, label %d2\nd2:\n  %is_d1 = icmp eq i16 %c1, 46\n  br i1 %is_d1, label %d3, label %emit\nd3:\n  %p2 = getelementptr inbounds i16, ptr %wn, i64 2\n  %c2 = load i16, ptr %p2, align 2\n  %is_z2 = icmp eq i16 %c2, 0\n  br i1 %is_z2, label %loop, label %emit\nemit:\n  %wn2 = getelementptr inbounds i8, ptr %fd, i64 44\n  %wres = call i32 @WideCharToMultiByte(i32 65001, i32 0, ptr %wn2, i32 -1, ptr %nb, i32 1024, ptr null, ptr null)\n  %wbad = icmp sle i32 %wres, 0\n  br i1 %wbad, label %loop, label %meta\nmeta:\n  %da = and i32 %attr, 16\n  %isd = icmp ne i32 %da, 0\n  %isd64 = zext i1 %isd to i64\n  store i64 %isd64, ptr %mb\n  %shp = getelementptr inbounds i8, ptr %fd, i64 28\n  %sh = load i32, ptr %shp, align 1\n  %slp = getelementptr inbounds i8, ptr %fd, i64 32\n  %sl = load i32, ptr %slp, align 1\n  %sh64 = zext i32 %sh to i64\n  %sl64 = zext i32 %sl to i64\n  %shs = shl i64 %sh64, 32\n  %sz = or i64 %shs, %sl64\n  %sz_final = select i1 %isd, i64 0, i64 %sz\n  %m1 = getelementptr inbounds i64, ptr %mb, i64 1\n  store i64 %sz_final, ptr %m1\n  %ftp = getelementptr inbounds i8, ptr %fd, i64 20\n  %ep = call i64 @__air_ft_epoch(ptr %ftp)\n  %m2 = getelementptr inbounds i64, ptr %mb, i64 2\n  store i64 %ep, ptr %m2\n  ret i64 1\neof:\n  ret i64 0\n}\n")
+    out.push_str("define internal i64 @__air_dir_close(ptr %it) nounwind {\n")
+    out.push_str("entry:\n  %in = icmp eq ptr %it, null\n  br i1 %in, label %done, label %cl\ncl:\n  %h = load ptr, ptr %it\n  call i32 @FindClose(ptr %h)\n  call void @free(ptr %it)\n  br label %done\ndone:\n  ret i64 0\n}\n")
+    out.push_str("define internal i64 @__air_stat(ptr %path, ptr %mb) nounwind {\n")
+    out.push_str("entry:\n  %wb = alloca [1024 x i16], align 2\n  %n = call i32 @__air_u8_to_w(ptr %path, ptr %wb, i32 1024)\n  %ok = icmp sgt i32 %n, 1\n  br i1 %ok, label %go, label %err\ngo:\n  %data = alloca [40 x i8], align 4\n  %r = call i32 @GetFileAttributesExW(ptr %wb, i32 0, ptr %data)\n  %rok = icmp ne i32 %r, 0\n  br i1 %rok, label %fill, label %err\nfill:\n  %attr = load i32, ptr %data, align 4\n  %da = and i32 %attr, 16\n  %isd = icmp ne i32 %da, 0\n  %isd64 = zext i1 %isd to i64\n  store i64 %isd64, ptr %mb\n  %shp = getelementptr inbounds i8, ptr %data, i64 28\n  %sh = load i32, ptr %shp, align 1\n  %slp = getelementptr inbounds i8, ptr %data, i64 32\n  %sl = load i32, ptr %slp, align 1\n  %sh64 = zext i32 %sh to i64\n  %sl64 = zext i32 %sl to i64\n  %shs = shl i64 %sh64, 32\n  %sz = or i64 %shs, %sl64\n  %sz_f = select i1 %isd, i64 0, i64 %sz\n  %m1 = getelementptr inbounds i64, ptr %mb, i64 1\n  store i64 %sz_f, ptr %m1\n  %ftp = getelementptr inbounds i8, ptr %data, i64 20\n  %ep = call i64 @__air_ft_epoch(ptr %ftp)\n  %m2 = getelementptr inbounds i64, ptr %mb, i64 2\n  store i64 %ep, ptr %m2\n  ret i64 0\nerr:\n  ret i64 -1\n}\n")
+    out.push_str("define internal i64 @__air_mkdir(ptr %path) nounwind {\n")
+    out.push_str("entry:\n  %wb = alloca [1024 x i16], align 2\n  %n = call i32 @__air_u8_to_w(ptr %path, ptr %wb, i32 1024)\n  %ok = icmp sgt i32 %n, 1\n  br i1 %ok, label %go, label %err\ngo:\n  %r = call i32 @CreateDirectoryW(ptr %wb, ptr null)\n  %rok = icmp ne i32 %r, 0\n  br i1 %rok, label %yes, label %ce\nce:\n  %e = call i32 @GetLastError()\n  %ex = icmp eq i32 %e, 183\n  br i1 %ex, label %yes, label %err\nyes:\n  ret i64 0\nerr:\n  ret i64 -1\n}\n")
+    out.push_str("define internal i64 @__air_remove(ptr %path) nounwind {\n")
+    out.push_str("entry:\n  %wb = alloca [1024 x i16], align 2\n  %n = call i32 @__air_u8_to_w(ptr %path, ptr %wb, i32 1024)\n  %ok = icmp sgt i32 %n, 1\n  br i1 %ok, label %go, label %err\ngo:\n  %attr = call i32 @GetFileAttributesW(ptr %wb)\n  %bad = icmp eq i32 %attr, -1\n  br i1 %bad, label %err, label %chk\nchk:\n  %da = and i32 %attr, 16\n  %isd = icmp ne i32 %da, 0\n  br i1 %isd, label %rmd, label %rmf\nrmd:\n  %rd = call i32 @RemoveDirectoryW(ptr %wb)\n  %rdok = icmp ne i32 %rd, 0\n  %rr = select i1 %rdok, i64 0, i64 -1\n  ret i64 %rr\nrmf:\n  %rf = call i32 @DeleteFileW(ptr %wb)\n  %rfok = icmp ne i32 %rf, 0\n  %fr = select i1 %rfok, i64 0, i64 -1\n  ret i64 %fr\nerr:\n  ret i64 -1\n}\n")
+    out.push_str("define internal i64 @__air_rename(ptr %old, ptr %new) nounwind {\n")
+    out.push_str("entry:\n  %w1 = alloca [1024 x i16], align 2\n  %w2 = alloca [1024 x i16], align 2\n  %n1 = call i32 @__air_u8_to_w(ptr %old, ptr %w1, i32 1024)\n  %n2 = call i32 @__air_u8_to_w(ptr %new, ptr %w2, i32 1024)\n  %o1 = icmp sgt i32 %n1, 1\n  %o2 = icmp sgt i32 %n2, 1\n  %ok = and i1 %o1, %o2\n  br i1 %ok, label %go, label %err\ngo:\n  %r = call i32 @MoveFileExW(ptr %w1, ptr %w2, i32 1)\n  %rok = icmp ne i32 %r, 0\n  %res = select i1 %rok, i64 0, i64 -1\n  ret i64 %res\nerr:\n  ret i64 -1\n}\n")
+    out.push_str("define internal i64 @__air_tcp_listen(ptr %host, i64 %port) nounwind {\n")
+    out.push_str("entry:\n  %wi = load i8, ptr @__air_wsa\n  %wd = icmp ne i8 %wi, 0\n  br i1 %wd, label %sk, label %wsa\nwsa:\n  %wd_buf = alloca [512 x i8], align 8\n  call i32 @WSAStartup(i16 514, ptr %wd_buf)\n  store i8 1, ptr @__air_wsa\n  br label %sk\nsk:\n  %fd = call i64 @socket(i32 2, i32 1, i32 6)\n  %fbad = icmp eq i64 %fd, -1\n  br i1 %fbad, label %err, label %opt\nopt:\n  %one = alloca i32, align 4\n  store i32 1, ptr %one\n  call i32 @setsockopt(i64 %fd, i32 65535, i32 4, ptr %one, i32 4)\n  %sa = alloca [16 x i8], align 4\n  call void @llvm.memset.p0.i64(ptr %sa, i8 0, i64 16, i1 false)\n  store i16 2, ptr %sa, align 2\n  %p16 = trunc i64 %port to i16\n  %ph = lshr i16 %p16, 8\n  %pl = shl i16 %p16, 8\n  %pbe = or i16 %ph, %pl\n  %pp = getelementptr inbounds i8, ptr %sa, i64 2\n  store i16 %pbe, ptr %pp, align 2\n  %hn = icmp eq ptr %host, null\n  br i1 %hn, label %any, label %ia\nia:\n  %addr = call i32 @inet_addr(ptr %host)\n  br label %bd\nany:\n  br label %bd\nbd:\n  %av = phi i32 [ %addr, %ia ], [ 0, %any ]\n  %ap = getelementptr inbounds i8, ptr %sa, i64 4\n  store i32 %av, ptr %ap, align 4\n  %br = call i32 @bind(i64 %fd, ptr %sa, i32 16)\n  %bok = icmp eq i32 %br, 0\n  br i1 %bok, label %ls, label %cl\nls:\n  %lr = call i32 @listen(i64 %fd, i32 64)\n  %lok = icmp eq i32 %lr, 0\n  br i1 %lok, label %ok, label %cl\nok:\n  ret i64 %fd\ncl:\n  call i32 @closesocket(i64 %fd)\n  br label %err\nerr:\n  ret i64 -1\n}\n")
+    out.push_str("define internal i64 @__air_tcp_poll(i64 %fd, i64 %ms) nounwind {\n")
+    out.push_str("entry:\n  %fs = alloca [520 x i8], align 8\n  store i32 1, ptr %fs, align 4\n  %fp = getelementptr inbounds i8, ptr %fs, i64 8\n  store i64 %fd, ptr %fp, align 8\n  %tv = alloca [8 x i8], align 4\n  %sec64 = sdiv i64 %ms, 1000\n  %rem64 = srem i64 %ms, 1000\n  %us64 = mul i64 %rem64, 1000\n  %sec32 = trunc i64 %sec64 to i32\n  %us32 = trunc i64 %us64 to i32\n  store i32 %sec32, ptr %tv, align 4\n  %tvu = getelementptr inbounds i8, ptr %tv, i64 4\n  store i32 %us32, ptr %tvu, align 4\n  %r = call i32 @select(i32 0, ptr %fs, ptr null, ptr null, ptr %tv)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\n")
+    out.push_str("define internal i64 @__air_epoch_s() nounwind {\n")
+    out.push_str("entry:\n  %ft = alloca [8 x i8], align 8\n  call void @GetSystemTimeAsFileTime(ptr %ft)\n  %ep = call i64 @__air_ft_epoch(ptr %ft)\n  ret i64 %ep\n}\n")
+    out.push_str("define internal i64 @__air_shell_open(ptr %path, ptr %args) nounwind {\n")
+    out.push_str("entry:\n  %wp = alloca [1024 x i16], align 2\n  call i32 @__air_u8_to_w(ptr %path, ptr %wp, i32 1024)\n  %an = icmp eq ptr %args, null\n  br i1 %an, label %noa, label %ya\nya:\n  %wa = alloca [2048 x i16], align 2\n  call i32 @__air_u8_to_w(ptr %args, ptr %wa, i32 2048)\n  %r1 = call ptr @ShellExecuteW(ptr null, ptr @__air_verb_open, ptr %wp, ptr %wa, ptr null, i32 1)\n  %i1 = ptrtoint ptr %r1 to i64\n  ret i64 %i1\nnoa:\n  %r0 = call ptr @ShellExecuteW(ptr null, ptr @__air_verb_open, ptr %wp, ptr null, ptr null, i32 1)\n  %i0 = ptrtoint ptr %r0 to i64\n  ret i64 %i0\n}\n\n")
 }
 
 priv fn emit_str_globals(m: Module, mut out: std.bytes.Bytes) {
@@ -1193,6 +1267,194 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, guard: bool, e
                             push_reg(mut out, m.args[as_ + 2])
                             out.push_str(")\n")
                         },
+                        38 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_clock_ns()\n")
+                        },
+                        39 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call ptr @_popen(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", ptr @.air_rb)\n")
+                        },
+                        40 => {
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = call i32 @_pclose(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = sext i32 %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" to i64\n")
+                            tmp_id += 1
+                        },
+                        41 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call ptr @__air_dir_open(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        42 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_dir_next(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", ptr ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(", ptr ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(")\n")
+                        },
+                        43 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_dir_close(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        44 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_stat(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", ptr ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(")\n")
+                        },
+                        45 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_mkdir(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        46 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_remove(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        47 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_rename(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", ptr ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(")\n")
+                        },
+                        48 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_tcp_listen(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(")\n")
+                        },
+                        49 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @accept(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", ptr null, ptr null)\n")
+                        },
+                        50 => {
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = trunc i64 ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(" to i32\n  %t")
+                            let ltmp = tmp_id
+                            tmp_id += 1
+                            out.push_u64(tmp_id)
+                            out.push_str(" = call i32 @recv(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", ptr ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(", i32 %t")
+                            out.push_u64(ltmp)
+                            out.push_str(", i32 0)\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = sext i32 %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" to i64\n")
+                            tmp_id += 1
+                        },
+                        51 => {
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = trunc i64 ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(" to i32\n  %t")
+                            let ltmp = tmp_id
+                            tmp_id += 1
+                            out.push_u64(tmp_id)
+                            out.push_str(" = call i32 @send(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", ptr ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(", i32 %t")
+                            out.push_u64(ltmp)
+                            out.push_str(", i32 0)\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = sext i32 %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" to i64\n")
+                            tmp_id += 1
+                        },
+                        52 => {
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = call i32 @closesocket(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = sext i32 %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" to i64\n")
+                            tmp_id += 1
+                        },
+                        53 => {
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = trunc i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(" to i32\n  call void @Sleep(i32 %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(")\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = add i64 0, 0\n")
+                            tmp_id += 1
+                        },
+                        54 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_epoch_s()\n")
+                        },
+                        55 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_shell_open(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", ptr ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(")\n")
+                        },
+                        56 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_tcp_poll(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(")\n")
+                        },
                         8 => {
                             if guard {
                                 out.push_str("  call void @__air_g_free(ptr ")
@@ -1530,6 +1792,9 @@ pub fn emit_llvm_opts(m: Module, v: Verified, emit_main: bool, guard: bool) -> s
     let cli_mode = has_cli_intrinsics(m)
     if needs_intr {
         emit_intrinsic_decls(mut out)
+    }
+    if has_os_intrinsics(m) {
+        emit_os_decls(mut out)
     }
     if guard {
         emit_guard_decls(mut out)

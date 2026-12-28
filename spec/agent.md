@@ -29,6 +29,8 @@ A1<fn>($<fn>)*
   - Pure (keep `memory(none)`): `Y16(x,n)->same` rotl64 · `Y17(x,n)->same` rotr64 · `Y18(x)->same` bswap64 · `Y19(x)->same` ctz64 · `Y20(x)->same` clz64 · `Y21(x)->same` popcnt64 · `Y22(x)->f` sqrt · `Y23(a,b,c)->f` fma
   - Unaligned LE byte-offset: `Y24(p,off)->u` load64 · `Y25(p,off)->u` load32 · `Y26(p,off,v)->i` store64 · `Y27(p,off,v)->i` store32
   - SIMD AVX2 (`W`=`v4i64`, `D`=`v4f64`; all pure except `Y30`–`Y32`): `Y28(x)->W` splat · `Y29(x)->D` splat · `Y30(p,off)->W` load · `Y31(p,off)->D` load · `Y32(p,off,v)->i` store · `Y33(v,lane)->i` extract · `Y34(v,lane)->f` extract · `Y35(v)->i` hsum · `Y36(v)->f` hsum · `Y37(a,b,c)->D` vfma
+  - Clock & process pipe (v0.5.2): `Y38()->i` monotonic clock ns (QPC) · `Y39(cmd)->p` popen `"rb"` · `Y40(fp)->i` pclose (exit code)
+  - OS / FS / TCP (v0.6, Windows UTF-8): `Y41(dir)->p` dir_open · `Y42(it,name_buf,meta3)->i` dir_next · `Y43(it)->i` dir_close · `Y44(path,meta3)->i` stat · `Y45(path)->i` mkdir · `Y46(path)->i` remove · `Y47(old,new)->i` rename · `Y48(host,port)->i` tcp_listen · `Y49(lfd)->i` tcp_accept · `Y50(fd,buf,n)->i` tcp_recv · `Y51(fd,buf,n)->i` tcp_send · `Y52(fd)->i` tcp_close · `Y53(ms)->i` sleep_ms · `Y54()->i` epoch_s · `Y55(path,args)->i` shell_open · `Y56(fd,ms)->i` tcp_poll
   - Calling `Y6`/`Y7` with `F..` (`f0()->i`) runs in raw CLI mode (exit code = `f0` return value).
 
 **Void (no reg):** `w<p>,<i>,<v>` (typed store) · `p<p>,<i>,<v>` (byte store) · `x<fn>(<args>)` (call void fn)
@@ -42,6 +44,8 @@ A1<fn>($<fn>)*
 - `air.exe check <f.air...>`, `air.exe ir <f.air...> [--raw|--guard]`
 - `air.exe build <f.air...> [-o out.exe] [--guard]` → lean stripped `-O3 -march=native` `.exe` (**10–12 KB**); `--guard` adds overflow/div0/null/UAF/bounds traps; multiple `.air` files auto-remap `c`/`x` IDs
 - `air_x64.exe build --fast <f.air> -o <out.exe>` → zero-Clang direct x86-64 `.exe` (**1.5–2.5 KB**, int/ptr/byte/`C`/`Q`/`Y0,6,7,8,9,10,11`)
+- `air_wasm.exe <f.air> [-o out.wasm] [--name fn] [--js]` → zero-Clang direct WebAssembly `.wasm` (**200–756 B**, `i64`/`f64`/`f32`, typed `l`/`w`, `Y22` sqrt, SIMD128 `f64x2` for `Y29,31,36,37`, multi-param, auto `memory.grow`; `--js` emits `.wasm.mjs` + `.wasm.d.ts` with `alloc`/`writeF64`/`readF64`/`writeBytes`/`readBytes`)
+- `airverything.exe rewrite <f.py|.js|.ts|.c> [--wasm] [-o out] [--guard] [--args A] [--verify] [--bench]`
 
 ## Error Codes
 `E01` bad header · `E02` unexpected byte/ws · `E03` unknown op/type · `E04` type mismatch · `E05` undef/non-dom reg/blk/fn · `E06` arity mismatch · `E07` bad terminator · `E08` entry params mismatch · `E09` overflow
