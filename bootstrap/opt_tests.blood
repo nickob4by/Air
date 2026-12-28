@@ -95,3 +95,15 @@ test "parses, verifies, and lowers ks byte-string literals including spaces and 
     assert ll.contains("@.s0 = private unnamed_addr constant [13 x i8] c\"hello world\\0A\\00\"")
     assert ll.contains("getelementptr inbounds i8, ptr @.s0, i64 0")
 }
+
+test "parses, verifies, and lowers P noalias ptr, Y11 calloc, and bounds-checked Y7" {
+    let src = "A1FiP:Bp:ki16;Y11(1);g2,1;Y7(1);Y8(2);R3"
+    let m = parse(src)?
+    let v = verify(m)?
+    assert m.fn_param_noalias[0]
+    let ll = emit_llvm(m, v, false)?
+    assert ll.contains("define i64 @f0(ptr noalias %r0)")
+    assert ll.contains("call ptr @calloc(i64 %r1, i64 1)")
+    assert ll.contains("define internal ptr @__air_argv_at(i64 %i)")
+    assert ll.contains("call ptr @__air_argv_at(i64 %r1)")
+}

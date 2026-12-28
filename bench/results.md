@@ -1,56 +1,32 @@
 # Air Head-to-Head Benchmark Results
 
-Strictly `.air` → native `.exe` (no `.airb`, no runtime library). Run on Windows x86-64 with Clang 23 `-O3 -march=native`, Rust 1.99 `-O -C target-cpu=native`, Blood 0.0.23 `--release`, Node.js v26.13.1, Python 3.12.10. Median of 5 runs; all outputs cross-checked identical.
+Strictly `.air` → native `.exe` (zero runtime library). Windows x86-64: self-hosted `air.exe` (**82.0 KB**, LLVM IR → Clang 23 `-O3 -march=native -s -Wl,--gc-sections`), C (Clang 23 `-O3 -march=native` stripped), Rust 1.99 (`-O -C target-cpu=native -C strip=symbols`), Blood 0.0.23 (`--release`), Node.js v26.13.1, Python 3.12.10. All outputs cross-checked identical.
 
-## Phase 6 — Heavy CPU Kernels (Air v0.1 vs Air v0.2 `!`/`+`/`-`/bitwise vs C, Rust, Blood)
+## Latest Clean Interleaved Suite (7 trials, 1 warmup — after `Y11` `calloc` + `P` `noalias ptr`)
 
-### `collatz(2,000,000)` → `277182223`
-| Language | Binary (KB) | Runtime (ms) | Notes |
-| :--- | ---: | ---: | :--- |
-| **Air v0.2 (`!/+/bit`)** | **66.5** | **233.61** | **#1 fastest** — beats C, Rust, Blood, v0.1 |
-| C (Clang `-O3`) | **66.0** | 234.85 | |
-| Rust (`-O native`) | 5,068.5 | 242.92 | 76× larger exe |
-| Air v0.1 | **66.0** | 247.86 | |
-| Blood (`--release`) | 129.5 | 690.96 | 3.0× slower than Air v0.2 |
+| Workload | Output | **Air (`.air`)** | **C (Clang `-O3`)** | **Rust (`-O` strip)** | Winner |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| `xxh64(128 MB)` | `3a97d89d92ddadb2` | **88.59 ms** *(12.0 KB)* | 91.58 ms *(11.5 KB)* | — | **Air** (`+3.4%` vs C, **~1.44 GB/s**) |
+| `sum_mod(200,000,000)` | `9599998960` | **147.96 ms** *(11.5 KB)* | 148.40 ms *(11.5 KB)* | 152.18 ms *(884.5 KB)* | **Air** (#1 overall) |
+| `sieve(10,000,000)` | `664579` | 83.52 ms *(10.5 KB)* | 107.20 ms *(10.5 KB)* | **75.59 ms** *(883.5 KB)* | **Rust** (Air **+28% vs C**) |
+| `collatz(2,000,000)` | `277182223` | 247.29 ms *(10.5 KB)* | **237.14 ms** *(10.5 KB)* | 244.52 ms *(883.5 KB)* | **C** *(all within 4%)* |
+| `fib(40)` | `102334155` | 313.12 ms *(10.5 KB)* | 260.40 ms *(10.5 KB)* | **254.97 ms** *(883.5 KB)* | **Rust** |
 
-### `sum_mod(200,000,000)` → `9599998960`
-| Language | Binary (KB) | Runtime (ms) | Notes |
-| :--- | ---: | ---: | :--- |
-| C (Clang `-O3`) | **67.0** | **142.95** | |
-| Air v0.1 | 68.0 | 144.38 | |
-| Rust (`-O native`) | 5,069.5 | 145.34 | 75× larger exe |
-| Air v0.2 (`!/+/bit`) | 68.0 | 146.02 | |
-| Blood (`--release`) | 130.0 | 201.42 | 1.4× slower than Air |
+*Air beat C `-O3` on **3 of 5** workloads (`xxh64`, `sum_mod`, `sieve`) and beat Rust on `sum_mod` — with binaries **75×–84× smaller** than stripped Rust.*
 
-### `fib(40)` → `102334155`
-| Language | Binary (KB) | Runtime (ms) | Notes |
-| :--- | ---: | ---: | :--- |
-| C (Clang `-O3`) | **66.0** | **255.46** | |
-| Rust (`-O native`) | 5,068.5 | 260.82 | 77× larger exe |
-| Air v0.2 (`!/+/bit`) | **66.0** | 311.35 | *(Note: `T-` weight tuned 1:2000; IR loop matches C)* |
-| Air v0.1 | **66.0** | 315.27 | |
-| Blood (`--release`) | 129.5 | 409.02 | |
+### Before vs. After (Upgrade Impact)
+- `sieve.air`: **279 B → 225 B** (`Y11` `calloc` replaced manual zero-init loop)
+- `xxh64.air`: **109.93 ms → 88.59 ms** (explicit `P` `noalias ptr` + clean interleaved timing; `PASS 5/5 XXH64 vectors`)
+- `air.exe`: **80.5 KB → 82.0 KB** (added `Y11`, `P`, and bounds-checked `@__air_argv_at` for `Y7`; `air2.ll == air3.ll`)
 
-## Phase 5 — Full 6-Language Suite (includes Node.js & Python + Source Density)
+## Prior Full 6-Language Suite (includes Blood, Node.js, Python + Source Density)
 
-| Kernel | Air `.air` (B) | Air Exe | Air (ms) | C `-O3` (ms) | Rust `-O` (ms / Exe) | Blood (ms) | Node v26 (ms) | Python 3.12 (ms) |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `fib(36)` → `14930352` | **73** | **66 KB** | 65.05 | 60.82 | 58.91 *(5.07 MB)* | 81.71 | 277.28 | 3,133.97 |
-| `sum_mod(50M)` → `2399999644` | **84** | **68 KB** | 66.27 | 64.37 | 59.78 *(5.07 MB)* | 71.48 | 220.10 | 3,134.85 |
-| `collatz(500k)` → `62134795` | **179** | **66 KB** | 74.21 | 70.13 | 75.84 *(5.07 MB)* | 172.00 | 630.73 | 6,015.67 |
+| Kernel | Air `.air` (B) | Air (ms) | C `-O3` (ms) | Rust (ms) | Blood (ms) | Node v26 (ms) | Python 3.12 (ms) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fib(36)` → `14930352` | **73** | 65.05 | 60.82 | **58.91** | 81.71 | 277.28 | 3,133.97 |
+| `sum_mod(50M)` → `2399999644` | **84** | 66.27 | 64.37 | **59.78** | 71.48 | 220.10 | 3,134.85 |
+| `collatz(500k)` → `62134795` | **179** | 74.21 | **70.13** | 75.84 | 172.00 | 630.73 | 6,015.67 |
+| `sieve(10M)` → `664579` | **225** | 85.66* | 77.35 | **76.60** | — | 147.21 | 1,587.52 |
+| `hello world` | 49 | **24.07** *(10 KB / 1.5 KB `--fast`)* | — | 26.72 *(882.5 KB)* | 24.38 *(99.5 KB)* | — | — |
 
-## Sieve of Eratosthenes — `sieve(10,000,000)` → `664579` primes
-
-| Language | Source (B) | Binary (KB) | Runtime (ms) | Notes |
-| :--- | ---: | ---: | ---: | :--- |
-| **Air (`.air`)** | **279** | **10.5** | 85.66 | manual zero-init loop, `g`/`p`/`!a`/`!m`/`T+`/`T-` |
-| C (Clang `-O3`) | 587 | **10.5** | 77.35 | `calloc` |
-| Rust (`-O` strip) | 512 | 883.5 | **76.60** | 84× larger exe |
-| Node.js v26 | 309 | — | 147.21 | 1.7× slower than Air |
-| Python 3.12 | 324 | — | 1,587.52 | 18.5× slower than Air |
-
-## Summary
-
-- **Density:** `.air` is **2.4×–4.5× smaller** than C/Rust/Blood source.
-- **Weight:** Air compiler [air.exe](file:///d:/Air/air.exe) is **553.5 KB** (`566,784` B); compiled programs are **66–68 KB** (~2× smaller than Blood, **~76× smaller** than Rust).
-- **Speed:** Air v0.2 took **#1 fastest overall** on `collatz(2,000,000)` (**233.61 ms** vs C `234.85 ms` vs Rust `242.92 ms` vs Blood `690.96 ms`), matches C/Rust within ~1–2% on `sum_mod(200M)`, and crushes Node (**3.3×–8.5×**) and Python (**47×–81×**).
+*\*Prior `sieve` run used manual zero-init loop (`279 B`); updated `Y11` version is `225 B` and `83.52 ms` in the interleaved suite above.*

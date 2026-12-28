@@ -180,6 +180,36 @@ priv fn make_inst(op: OpKind, ty: TypeTag, flags: u8, dst: u32, a: u32, b: u32, 
     }
 }
 
+priv fn parse_fn_type_list(mut c: Cursor, mut out_t: Vec<TypeTag>, mut out_na: Vec<bool>, stop: u8) -> (u32, u32) fails { AirError } {
+    let start = out_t.len().to_u32()
+    while true {
+        let at = c.pos
+        let .Some(b) = peek(c) else {
+            fail AirError { code: 2, at: at }
+        }
+        if b == stop {
+            break
+        }
+        if b == 80 { // 'P' = noalias ptr
+            out_t.push(TypeTag.Ptr)
+            out_na.push(true)
+            c.pos += 1
+            continue
+        }
+        let .Some(t) = type_from_byte(b) else {
+            fail AirError { code: 3, at: at }
+        }
+        if t == TypeTag.Void {
+            fail AirError { code: 3, at: at }
+        }
+        out_t.push(t)
+        out_na.push(false)
+        c.pos += 1
+    }
+    let count = out_t.len().to_u32() - start
+    (start, count)
+}
+
 priv fn parse_type_list(mut c: Cursor, mut out: Vec<TypeTag>, stop: u8, allow_void: bool) -> (u32, u32) fails { AirError } {
     let start = out.len().to_u32()
     while true {
@@ -491,7 +521,7 @@ priv fn parse_func(mut c: Cursor, mut out: Module) fails { AirError } {
     let .Some(ret) = type_from_byte(ret_b) else {
         fail AirError { code: 3, at: ret_at }
     }
-    let (param_start, param_len) = parse_type_list(mut c, mut out.fn_params, 58, false)?
+    let (param_start, param_len) = parse_fn_type_list(mut c, mut out.fn_params, mut out.fn_param_noalias, 58)?
     expect(mut c, 58)?
 
     let blk_start = out.blocks.len().to_u32()

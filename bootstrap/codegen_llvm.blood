@@ -91,13 +91,18 @@ priv fn emit_intrinsic_decls(mut out: std.bytes.Bytes) {
     out.push_str("@__air_argc = internal global i64 0\n")
     out.push_str("@__air_argv = internal global ptr null\n")
     out.push_str("declare ptr @malloc(i64) nounwind\n")
+    out.push_str("declare ptr @calloc(i64, i64) nounwind\n")
     out.push_str("declare void @free(ptr) nounwind\n")
     out.push_str("declare ptr @fopen(ptr, ptr) nounwind\n")
     out.push_str("declare i64 @fread(ptr, i64, i64, ptr) nounwind\n")
     out.push_str("declare i64 @fwrite(ptr, i64, i64, ptr) nounwind\n")
     out.push_str("declare i32 @fclose(ptr) nounwind\n")
     out.push_str("declare i32 @system(ptr) nounwind\n")
-    out.push_str("declare ptr @__acrt_iob_func(i32) nounwind\n\n")
+    out.push_str("declare ptr @__acrt_iob_func(i32) nounwind\n")
+    out.push_str("define internal ptr @__air_argv_at(i64 %i) nounwind readonly {\n")
+    out.push_str("entry:\n  %ac = load i64, ptr @__air_argc\n  %ok = icmp ult i64 %i, %ac\n  br i1 %ok, label %v, label %n\n")
+    out.push_str("v:\n  %av = load ptr, ptr @__air_argv\n  %p = getelementptr inbounds ptr, ptr %av, i64 %i\n  %s = load ptr, ptr %p\n  ret ptr %s\n")
+    out.push_str("n:\n  ret ptr null\n}\n\n")
 }
 
 priv fn emit_str_globals(m: Module, mut out: std.bytes.Bytes) {
@@ -145,6 +150,9 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
         if pi > 0 { out.push_str(", ") }
         let pt = m.fn_params[f.param_start.to_u64() + pi]
         out.push_str(llvm_ty(pt))
+        if m.fn_param_noalias[f.param_start.to_u64() + pi] {
+            out.push_str(" noalias")
+        }
         out.push_str(" %r")
         out.push_u64(pi)
     }
@@ -490,20 +498,18 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
                             out.push_str(" = load i64, ptr @__air_argc\n")
                         },
                         7 => {
-                            out.push_str("  %t")
-                            out.push_u64(tmp_id)
-                            out.push_str(" = load ptr, ptr @__air_argv\n  %tp")
-                            out.push_u64(tmp_id)
-                            out.push_str(" = getelementptr inbounds ptr, ptr %t")
-                            out.push_u64(tmp_id)
-                            out.push_str(", i64 ")
-                            push_reg(mut out, m.args[as_])
-                            out.push_str("\n  ")
+                            out.push_str("  ")
                             push_reg(mut out, inst.dst)
-                            out.push_str(" = load ptr, ptr %tp")
-                            out.push_u64(tmp_id)
-                            out.push_str("\n")
-                            tmp_id += 1
+                            out.push_str(" = call ptr @__air_argv_at(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        11 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call ptr @calloc(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 1)\n")
                         },
                         8 => {
                             out.push_str("  call void @free(ptr ")

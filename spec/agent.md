@@ -10,7 +10,7 @@ A1<fn>($<fn>)*
 ```
 - Entry function: `f0` (IDs implicit `0,1,2,...`). Block IDs `0,1,...` per fn; `b0` params **must** match `<params>`.
 - Value IDs (SSA registers): implicit `0,1,2,...` per fn. Every block param and every value-producing op allocates the next ID in strict block order. No leading zeros on numbers (`0` ok), no `-0`.
-- Types (1 byte): `i`=`i64`, `u`=`u64`, `f`=`f64`, `q`=`i1`, `p`=`ptr`, `v`=`void` (return only).
+- Types (1 byte): `i`=`i64`, `u`=`u64`, `f`=`f64`, `q`=`i1`, `p`=`ptr`, `P`=`noalias ptr` (fn headers only), `v`=`void` (return only).
 
 ## Opcodes
 **Value-producing (allocates next reg):**
@@ -23,7 +23,7 @@ A1<fn>($<fn>)*
 - `c<fn>(<args>)` (call non-void fn)
 - `Y<id>(<args>)` — OS/libc intrinsics:
   - `Y0(n)->p` malloc · `Y1(path,mode)->p` fopen · `Y2(buf,n,fp)->i` fread · `Y3(buf,n,fp)->i` fwrite · `Y4(fp)->i` fclose · `Y5(cmd)->i` system
-  - `Y6()->i` argc · `Y7(i)->p` argv[i] · `Y8(p)->i` free · `Y9(buf,n)->i` stdout · `Y10(buf,n)->i` stderr
+  - `Y6()->i` argc · `Y7(i)->p` argv[i] (bounds-checked) · `Y8(p)->i` free · `Y9(buf,n)->i` stdout · `Y10(buf,n)->i` stderr · `Y11(n)->p` calloc(n,1)
   - Calling `Y6`/`Y7` with `F..` (`f0()->i`) runs in raw CLI mode (exit code = `f0` return value).
 
 **Void (no reg):** `w<p>,<i>,<v>` (typed store) · `p<p>,<i>,<v>` (byte store) · `x<fn>(<args>)` (call void fn)

@@ -30,22 +30,16 @@ An ultra-light, human-opaque, AI-native programming language — **self-hosted i
 
 ## Benchmarks (Windows x86-64)
 
-Full report & runner: [bench/results.md](bench/results.md), [bench/run_bench.ps1](bench/run_bench.ps1). Median of 5 runs; all outputs cross-checked identical.
+Full report & runner: [bench/results.md](bench/results.md), [bench/run_bench.ps1](bench/run_bench.ps1). Clean 7-trial interleaved medians; all outputs cross-checked identical.
 
-### Heavy CPU (`collatz(2M)`, `sum_mod(200M)`, `fib(40)`)
-
-| Kernel | Air v0.2 (ms / Exe) | C Clang `-O3` (ms) | Rust `-O` (ms / Exe) | Blood (ms) |
-| :--- | ---: | ---: | ---: | ---: |
-| `collatz(2,000,000)` | **233.61** *(10.5 KB)* | 234.85 | 242.92 *(5.07 MB)* | 690.96 |
-| `sum_mod(200,000,000)` | 146.02 *(~10.5 KB)* | **142.95** | 145.34 *(5.07 MB)* | 201.42 |
-| `fib(40)` | 311.35 *(10.5 KB)* | **255.46** | 260.82 *(5.07 MB)* | 409.02 |
-
-### Memory & Hello World
-
-| Program | Air `.air` (B) | Air Exe | Air (ms) | C (ms) | Rust strip (ms / Exe) | Node v26 | Python 3.12 |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `hello world` | 49 | **10.0 KB** *(1.5 KB `--fast`)* | **24.07** | — | 26.72 *(882.5 KB)* | — | — |
-| `sieve(10,000,000)` | **279** | **10.5 KB** | 85.66 | 77.35 | **76.60** *(883.5 KB)* | 147.21 | 1,587.52 |
+| Workload | Air `.air` (B) | **Air (ms / Exe)** | **C Clang `-O3` (ms)** | **Rust `-O` strip (ms / Exe)** | Winner |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| `xxh64(128 MB)` | 2,721 | **88.59** *(12.0 KB)* | 91.58 *(11.5 KB)* | — | **Air** (`+3.4%` vs C) |
+| `sum_mod(200,000,000)` | **87** | **147.96** *(11.5 KB)* | 148.40 *(11.5 KB)* | 152.18 *(884.5 KB)* | **Air** (#1 overall) |
+| `sieve(10,000,000)` | **225** | 83.52 *(10.5 KB)* | 107.20 *(10.5 KB)* | **75.59** *(883.5 KB)* | **Rust** (Air **+28% vs C**) |
+| `collatz(2,000,000)` | **186** | 247.29 *(10.5 KB)* | **237.14** *(10.5 KB)* | 244.52 *(883.5 KB)* | **C** *(within 4%)* |
+| `fib(40)` | **77** | 313.12 *(10.5 KB)* | 260.40 *(10.5 KB)* | **254.97** *(883.5 KB)* | **Rust** |
+| `hello world` | 49 | **24.07** *(10.0 KB / 1.5 KB `--fast`)* | — | 26.72 *(882.5 KB)* | **Air** |
 
 ## Repository Layout
 

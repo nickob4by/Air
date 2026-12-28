@@ -120,6 +120,7 @@ pub struct Module {
     pub blocks: Vec<Block>,
     pub insts: Vec<Inst>,
     pub fn_params: Vec<TypeTag>,
+    pub fn_param_noalias: Vec<bool>,
     pub blk_params: Vec<TypeTag>,
     pub args: Vec<u32>,
     pub i64s: Vec<i64>,
@@ -136,6 +137,7 @@ pub fn empty_module() -> Module {
         blocks: [],
         insts: [],
         fn_params: [],
+        fn_param_noalias: [],
         blk_params: [],
         args: [],
         i64s: [],
@@ -152,6 +154,7 @@ pub fn clear_module(mut m: Module) {
     m.blocks.clear()
     m.insts.clear()
     m.fn_params.clear()
+    m.fn_param_noalias.clear()
     m.blk_params.clear()
     m.args.clear()
     m.i64s.clear()

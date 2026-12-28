@@ -428,13 +428,13 @@ pub fn verify(m: Module) -> Verified fails { AirError } {
                     OpKind.Intrinsic => {
                         let id = inst.a
                         let want_ret: TypeTag = match id {
-                            0 | 1 | 7 => TypeTag.Ptr,
+                            0 | 1 | 7 | 11 => TypeTag.Ptr,
                             2 | 3 | 4 | 5 | 6 | 8 | 9 | 10 => TypeTag.I64,
                             _ => fail AirError { code: 3, at: id.to_u64() },
                         }
                         let want_arity: u32 = match id {
                             6 => 0,
-                            0 | 4 | 5 | 7 | 8 => 1,
+                            0 | 4 | 5 | 7 | 8 | 11 => 1,
                             1 | 9 | 10 => 2,
                             2 | 3 => 3,
                             _ => 0,
@@ -446,7 +446,7 @@ pub fn verify(m: Module) -> Verified fails { AirError } {
                             let r = m.args[inst.arg_start.to_u64() + ai]
                             let got = check_reg(r, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
                             let ok_arg = match id {
-                                0 | 7 => is_int(got),
+                                0 | 7 | 11 => is_int(got),
                                 1 => got == TypeTag.Ptr,
                                 2 | 3 => if ai == 0 { got == TypeTag.Ptr } else if ai == 1 { is_int(got) } else { got == TypeTag.Ptr },
                                 4 | 5 | 8 => got == TypeTag.Ptr,
