@@ -204,14 +204,248 @@ entry:
   %r64 = sext i32 %r to i64
   ret i64 %r64
 }
-;ki5702;x6(0,1,40,2,41);ks38:declare ptr @fopen(ptr, ptr) nounwind
-;ki38;x6(0,1,42,2,43);ks48:declare i64 @fread(ptr, i64, i64, ptr) nounwind
-;ki48;x6(0,1,44,2,45);ks49:declare i64 @fwrite(ptr, i64, i64, ptr) nounwind
-;ki49;x6(0,1,46,2,47);ks34:declare i32 @fclose(ptr) nounwind
-;x6(0,1,48,2,4);ks34:declare i32 @system(ptr) nounwind
-;x6(0,1,49,2,4);ks60:@stdout = external global ptr
+;ki5702;x6(0,1,40,2,41);ks6833:declare ptr @opendir(ptr) nounwind
+declare ptr @readdir(ptr) nounwind
+declare i32 @closedir(ptr) nounwind
+declare i32 @stat(ptr, ptr) nounwind
+declare i32 @mkdir(ptr, i32) nounwind
+declare i32 @remove(ptr) nounwind
+declare i32 @rename(ptr, ptr) nounwind
+declare i32 @usleep(i32) nounwind
+declare i64 @time(ptr) nounwind
+declare i32 @setsockopt(i32, i32, i32, ptr, i32) nounwind
+declare i32 @bind(i32, ptr, i32) nounwind
+declare i32 @listen(i32, i32) nounwind
+declare i32 @accept(i32, ptr, ptr) nounwind
+declare i32 @inet_addr(ptr) nounwind
+declare ptr @strcpy(ptr, ptr) nounwind
+define internal ptr @__air_dir_open(ptr %dir) nounwind {
+entry:
+  %dn = icmp eq ptr %dir, null
+  br i1 %dn, label %fail, label %go
+go:
+  %dp = call ptr @opendir(ptr %dir)
+  %bad = icmp eq ptr %dp, null
+  br i1 %bad, label %fail, label %ok
+ok:
+  %it = call ptr @malloc(i64 1040)
+  %in = icmp eq ptr %it, null
+  br i1 %in, label %oom, label %fill
+oom:
+  call i32 @closedir(ptr %dp)
+  ret ptr null
+fill:
+  store ptr %dp, ptr %it
+  %pb = getelementptr inbounds i8, ptr %it, i64 8
+  %len = call i64 @strlen(ptr %dir)
+  %okl = icmp ult i64 %len, 1020
+  %cl = select i1 %okl, i64 %len, i64 1020
+  call void @llvm.memcpy.p0.p0.i64(ptr %pb, ptr %dir, i64 %cl, i1 false)
+  %zp = getelementptr inbounds i8, ptr %pb, i64 %cl
+  store i8 0, ptr %zp
+  ret ptr %it
+fail:
+  ret ptr null
+}
+define internal i64 @__air_dir_next(ptr %it, ptr %nb, ptr %mb) nounwind {
+entry:
+  %in = icmp eq ptr %it, null
+  br i1 %in, label %eof, label %loop
+loop:
+  %dp = load ptr, ptr %it
+  %ent = call ptr @readdir(ptr %dp)
+  %en = icmp eq ptr %ent, null
+  br i1 %en, label %eof, label %chk
+chk:
+  %tp = getelementptr inbounds i8, ptr %ent, i64 18
+  %dt = load i8, ptr %tp
+  %is_lnk = icmp eq i8 %dt, 10
+  br i1 %is_lnk, label %loop, label %dot
+dot:
+  %nm = getelementptr inbounds i8, ptr %ent, i64 19
+  %c0 = load i8, ptr %nm
+  %is_d0 = icmp eq i8 %c0, 46
+  br i1 %is_d0, label %d1, label %emit
+d1:
+  %p1 = getelementptr inbounds i8, ptr %nm, i64 1
+  %c1 = load i8, ptr %p1
+  %is_z1 = icmp eq i8 %c1, 0
+  br i1 %is_z1, label %loop, label %d2
+d2:
+  %is_d1 = icmp eq i8 %c1, 46
+  br i1 %is_d1, label %d3, label %emit
+d3:
+  %p2 = getelementptr inbounds i8, ptr %nm, i64 2
+  %c2 = load i8, ptr %p2
+  %is_z2 = icmp eq i8 %c2, 0
+  br i1 %is_z2, label %loop, label %emit
+emit:
+  %nm2 = getelementptr inbounds i8, ptr %ent, i64 19
+  call ptr @strcpy(ptr %nb, ptr %nm2)
+  %fp = alloca [2048 x i8], align 1
+  %dirp = getelementptr inbounds i8, ptr %it, i64 8
+  %dl = call i64 @strlen(ptr %dirp)
+  call void @llvm.memcpy.p0.p0.i64(ptr %fp, ptr %dirp, i64 %dl, i1 false)
+  %slp = getelementptr inbounds i8, ptr %fp, i64 %dl
+  store i8 47, ptr %slp
+  %dl1 = add i64 %dl, 1
+  %dstn = getelementptr inbounds i8, ptr %fp, i64 %dl1
+  %nl = call i64 @strlen(ptr %nm2)
+  %nl1 = add i64 %nl, 1
+  call void @llvm.memcpy.p0.p0.i64(ptr %dstn, ptr %nm2, i64 %nl1, i1 false)
+  %sr = call i64 @__air_stat(ptr %fp, ptr %mb)
+  %sbad = icmp ne i64 %sr, 0
+  br i1 %sbad, label %zero_meta, label %done
+zero_meta:
+  store i64 0, ptr %mb
+  %m1z = getelementptr inbounds i64, ptr %mb, i64 1
+  store i64 0, ptr %m1z
+  %m2z = getelementptr inbounds i64, ptr %mb, i64 2
+  store i64 0, ptr %m2z
+  br label %done
+done:
+  ret i64 1
+eof:
+  ret i64 0
+}
+define internal i64 @__air_dir_close(ptr %it) nounwind {
+entry:
+  %in = icmp eq ptr %it, null
+  br i1 %in, label %done, label %cl
+cl:
+  %dp = load ptr, ptr %it
+  call i32 @closedir(ptr %dp)
+  call void @free(ptr %it)
+  br label %done
+done:
+  ret i64 0
+}
+define internal i64 @__air_stat(ptr %path, ptr %mb) nounwind {
+entry:
+  %st = alloca [144 x i8], align 8
+  %r = call i32 @stat(ptr %path, ptr %st)
+  %rok = icmp eq i32 %r, 0
+  br i1 %rok, label %fill, label %err
+fill:
+  %mp = getelementptr inbounds i8, ptr %st, i64 24
+  %mode = load i32, ptr %mp, align 4
+  %fmt = and i32 %mode, 61440
+  %isd = icmp eq i32 %fmt, 16384
+  %isd64 = zext i1 %isd to i64
+  store i64 %isd64, ptr %mb
+  %sp = getelementptr inbounds i8, ptr %st, i64 48
+  %sz = load i64, ptr %sp, align 8
+  %sz_f = select i1 %isd, i64 0, i64 %sz
+  %m1 = getelementptr inbounds i64, ptr %mb, i64 1
+  store i64 %sz_f, ptr %m1
+  %tp = getelementptr inbounds i8, ptr %st, i64 88
+  %mt = load i64, ptr %tp, align 8
+  %m2 = getelementptr inbounds i64, ptr %mb, i64 2
+  store i64 %mt, ptr %m2
+  ret i64 0
+err:
+  ret i64 -1
+}
+define internal i64 @__air_mkdir(ptr %path) nounwind {
+entry:
+  %r = call i32 @mkdir(ptr %path, i32 493)
+  %ok = icmp eq i32 %r, 0
+  br i1 %ok, label %yes, label %err
+yes:
+  ret i64 0
+err:
+  ret i64 -1
+}
+define internal i64 @__air_remove(ptr %path) nounwind {
+entry:
+  %r = call i32 @remove(ptr %path)
+  %ok = icmp eq i32 %r, 0
+  %res = select i1 %ok, i64 0, i64 -1
+  ret i64 %res
+}
+define internal i64 @__air_rename(ptr %old, ptr %new) nounwind {
+entry:
+  %r = call i32 @rename(ptr %old, ptr %new)
+  %ok = icmp eq i32 %r, 0
+  %res = select i1 %ok, i64 0, i64 -1
+  ret i64 %res
+}
+define internal i64 @__air_tcp_listen(ptr %host, i64 %port) nounwind {
+entry:
+  %fd = call i32 @socket(i32 2, i32 1, i32 6)
+  %fbad = icmp slt i32 %fd, 0
+  br i1 %fbad, label %err, label %opt
+opt:
+  %one = alloca i32, align 4
+  store i32 1, ptr %one
+  call i32 @setsockopt(i32 %fd, i32 1, i32 2, ptr %one, i32 4)
+  %sa = alloca [16 x i8], align 4
+  call void @llvm.memset.p0.i64(ptr %sa, i8 0, i64 16, i1 false)
+  store i16 2, ptr %sa, align 2
+  %p16 = trunc i64 %port to i16
+  %ph = lshr i16 %p16, 8
+  %pl = shl i16 %p16, 8
+  %pbe = or i16 %ph, %pl
+  %pp = getelementptr inbounds i8, ptr %sa, i64 2
+  store i16 %pbe, ptr %pp, align 2
+  %hn = icmp eq ptr %host, null
+  br i1 %hn, label %any, label %ia
+ia:
+  %addr = call i32 @inet_addr(ptr %host)
+  br label %bd
+any:
+  br label %bd
+bd:
+  %av = phi i32 [ %addr, %ia ], [ 0, %any ]
+  %ap = getelementptr inbounds i8, ptr %sa, i64 4
+  store i32 %av, ptr %ap, align 4
+  %br = call i32 @bind(i32 %fd, ptr %sa, i32 16)
+  %bok = icmp eq i32 %br, 0
+  br i1 %bok, label %ls, label %cl
+ls:
+  %lr = call i32 @listen(i32 %fd, i32 64)
+  %lok = icmp eq i32 %lr, 0
+  br i1 %lok, label %ok, label %cl
+ok:
+  %fd64 = sext i32 %fd to i64
+  ret i64 %fd64
+cl:
+  call i32 @close(i32 %fd)
+  br label %err
+err:
+  ret i64 -1
+}
+define internal i64 @__air_tcp_poll(i64 %fd, i64 %ms) nounwind {
+entry:
+  %pfd = alloca [8 x i8], align 4
+  %fd32 = trunc i64 %fd to i32
+  store i32 %fd32, ptr %pfd, align 4
+  %evp = getelementptr inbounds i8, ptr %pfd, i64 4
+  store i16 1, ptr %evp, align 2
+  %rvp = getelementptr inbounds i8, ptr %pfd, i64 6
+  store i16 0, ptr %rvp, align 2
+  %ms32 = trunc i64 %ms to i32
+  %r = call i32 @poll(ptr %pfd, i64 1, i32 %ms32)
+  %r64 = sext i32 %r to i64
+  ret i64 %r64
+}
+define internal i64 @__air_epoch_s() nounwind {
+entry:
+  %t = call i64 @time(ptr null)
+  ret i64 %t
+}
+define internal i64 @__air_shell_open(ptr %path, ptr %args) nounwind {
+entry:
+  ret i64 -1
+}
+;ki6833;x6(0,1,42,2,43);ks38:declare ptr @fopen(ptr, ptr) nounwind
+;ki38;x6(0,1,44,2,45);ks48:declare i64 @fread(ptr, i64, i64, ptr) nounwind
+;ki48;x6(0,1,46,2,47);ks49:declare i64 @fwrite(ptr, i64, i64, ptr) nounwind
+;ki49;x6(0,1,48,2,49);ks34:declare i32 @fclose(ptr) nounwind
+;x6(0,1,50,2,4);ks34:declare i32 @system(ptr) nounwind
+;x6(0,1,51,2,4);ks60:@stdout = external global ptr
 @stderr = external global ptr
-;ki60;x6(0,1,50,2,51);ks311:define internal ptr @__air_argv_at(i64 %i) nounwind readonly {
+;ki60;x6(0,1,52,2,53);ks311:define internal ptr @__air_argv_at(i64 %i) nounwind readonly {
 entry:
   %ac = load i64, ptr @__air_argc
   %ok = icmp ult i64 %i, %ac
@@ -225,8 +459,8 @@ n:
   ret ptr null
 }
 
-;ki311;x6(0,1,52,2,53);ks38:declare ptr @popen(ptr, ptr) nounwind
-;ki38;x6(0,1,54,2,55);ks1719:declare i32 @pclose(ptr) nounwind
+;ki311;x6(0,1,54,2,55);ks38:declare ptr @popen(ptr, ptr) nounwind
+;ki38;x6(0,1,56,2,57);ks1719:declare i32 @pclose(ptr) nounwind
 declare i32 @socket(i32, i32, i32) nounwind
 declare i32 @connect(i32, ptr, i32) nounwind
 declare i32 @inet_pton(i32, ptr, ptr) nounwind
@@ -279,10 +513,10 @@ define internal i64 @__air_tcp_close(i64 %fd) nounwind {
   %r = sext i32 %rc to i64
   ret i64 %r
 }
-;ki1719;x6(0,1,56,2,57);ks46:declare i32 @clock_gettime(i32, ptr) nounwind
-;ki46;x6(0,1,58,2,59);ks24:; linux monotonic clock
-;ki24;x6(0,1,60,2,61);ks58:@.air_rb = private unnamed_addr constant [2 x i8] c"r\00"
-;ki58;x6(0,1,62,2,63);ks334:define internal i64 @__air_clock_ns() nounwind {
+;ki1719;x6(0,1,58,2,59);ks46:declare i32 @clock_gettime(i32, ptr) nounwind
+;ki46;x6(0,1,60,2,61);ks24:; linux monotonic clock
+;ki24;x6(0,1,62,2,63);ks58:@.air_rb = private unnamed_addr constant [2 x i8] c"r\00"
+;ki58;x6(0,1,64,2,65);ks334:define internal i64 @__air_clock_ns() nounwind {
 entry:
   %ts = alloca [16 x i8], align 8
   call i32 @clock_gettime(i32 1, ptr %ts)
@@ -294,7 +528,7 @@ entry:
   ret i64 %ns
 }
 
-;ki334;x6(0,1,64,2,65);R$Fvpppp:Bpppp:ki0;ki1;ki2;ki16;ki46;ki60;ki17;ki15;ks3:arg;ki3;ki11;ki6;ki5;ks27: = call i64 @strtoll(ptr %s;ki27;ks34:, ptr null, i32 10)
+;ki334;x6(0,1,66,2,67);R$Fvpppp:Bpppp:ki0;ki1;ki2;ki16;ki46;ki60;ki17;ki15;ks3:arg;ki3;ki11;ki6;ki5;ks27: = call i64 @strtoll(ptr %s;ki27;ks34:, ptr null, i32 10)
   br label %aj;ki34;ks3:
 ad;ks16::
   br label %aj;ks3:
@@ -596,18 +830,26 @@ done:
 ;x6(15,1,995,16,120);J636()|B:R|B:ki57;E348,996;T997?638():639()|B:x6(15,1,50,16,34);x12(15,1,346);ks35: = call i64 @__air_tcp_connect(ptr ;ki35;x6(15,1,998,16,999);x12(15,1,816);ks6:, i64 ;ki6;x6(15,1,1000,16,1001);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki50;E348,1002;T1003?640():641()|B:x6(15,1,50,16,34);x12(15,1,346);ks32: = call i64 @__air_tcp_recv(i64 ;ki32;x6(15,1,1004,16,1005);x12(15,1,816);x6(15,1,81,16,40);x12(15,1,818);ks6:, i64 ;ki6;x6(15,1,1006,16,1007);x12(15,1,820);x6(15,1,64,16,34);J68()|B:ki51;E348,1008;T1009?642():643()|B:x6(15,1,50,16,34);x12(15,1,346);ks32: = call i64 @__air_tcp_send(i64 ;ki32;x6(15,1,1010,16,1011);x12(15,1,816);x6(15,1,81,16,40);x12(15,1,818);ks6:, i64 ;ki6;x6(15,1,1012,16,1013);x12(15,1,820);x6(15,1,64,16,34);J68()|B:ki52;E348,1014;T1015?644():645()|B:x6(15,1,50,16,34);x12(15,1,346);ks33: = call i64 @__air_tcp_close(i64 ;ki33;x6(15,1,1016,16,1017);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki70;E348,1018;T1019?646():647()|B:x6(15,1,50,16,34);x12(15,1,346);ks29: = call double @floor(double ;ki29;x6(15,1,1020,16,1021);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki71;E348,1022;T1023?648():649()|B:x6(15,1,50,16,34);x12(15,1,346);ks28: = call double @ceil(double ;ki28;x6(15,1,1024,16,1025);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki72;E348,1026;T1027?650():651()|B:x6(15,1,50,16,34);x12(15,1,346);ks29: = call double @round(double ;ki29;x6(15,1,1028,16,1029);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki73;E348,1030;T1031?652():653()|B:x6(15,1,50,16,34);x12(15,1,346);ks27: = call double @sin(double ;ki27;x6(15,1,1032,16,1033);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki74;E348,1034;T1035?654():655()|B:x6(15,1,50,16,34);x12(15,1,346);ks27: = call double @cos(double ;ki27;x6(15,1,1036,16,1037);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki75;E348,1038;T1039?656():657()|B:x6(15,1,50,16,34);x12(15,1,346);ks29: = call double @atan2(double ;ki29;x6(15,1,1040,16,1041);x12(15,1,816);ks9:, double ;ki9;x6(15,1,1042,16,1043);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki76;E348,1044;T1045?658():659()|B:x6(15,1,50,16,34);x12(15,1,346);ks27: = call double @pow(double ;ki27;x6(15,1,1046,16,1047);x12(15,1,816);ks9:, double ;ki9;x6(15,1,1048,16,1049);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki77;E348,1050;T1051?660():661()|B:x6(15,1,50,16,34);x12(15,1,346);ks27: = call double @exp(double ;ki27;x6(15,1,1052,16,1053);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki78;E348,1054;T1055?662():663()|B:x6(15,1,50,16,34);x12(15,1,346);ks27: = call double @log(double ;ki27;x6(15,1,1056,16,1057);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki79;E348,1058;T1059?664():665()|B:x6(15,1,50,16,34);x12(15,1,346);ks28: = call double @fabs(double ;ki28;x6(15,1,1060,16,1061);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki80;E348,1062;T1063?666():667()|B:li1,39;!a1064,31;w1,39,1065;ks4:  %t;ki4;x6(15,1,1066,16,1067);x3(15,1,1064);ks34: = getelementptr inbounds i8, ptr ;ki34;x6(15,1,1068,16,1069);x12(15,1,816);x6(15,1,63,16,40);x12(15,1,818);ks5:
   %w;ki5;x6(15,1,1070,16,1071);x3(15,1,1064);ks19: = load i16, ptr %t;ki19;x6(15,1,1072,16,1073);x3(15,1,1064);ks12:, align 1
   ;ki12;x6(15,1,1074,16,1075);x12(15,1,346);ks14: = zext i16 %w;ki14;x6(15,1,1076,16,1077);x3(15,1,1064);ks8: to i64
-;ki8;x6(15,1,1078,16,1079);J68()|B:ki81;E348,1080;T1081?698():668()|B:ki82;E348,1082;T1083?669():670()|B:x6(15,1,50,16,34);x12(15,1,346);ks36: = call i64 @__air_unix_connect(ptr ;ki36;x6(15,1,1084,16,1085);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki83;E348,1086;T1087?671():672()|B:!a354,29;li7,1088;x6(15,1,50,16,34);x12(15,1,346);ks36: = call i64 @__air_unix_sendmsg(i64 ;ki36;x6(15,1,1090,16,1091);x12(15,1,816);ks6:, ptr ;ki6;x6(15,1,1092,16,1093);x12(15,1,818);ks6:, i64 ;ki6;x6(15,1,1094,16,1095);x12(15,1,820);ks6:, i64 ;ki6;x6(15,1,1096,16,1097);x12(15,1,1089);x6(15,1,64,16,34);J68()|B:ki84;E348,1098;T1099?673():674()|B:!a354,29;li7,1100;x6(15,1,50,16,34);x12(15,1,346);ks36: = call i64 @__air_unix_recvmsg(i64 ;ki36;x6(15,1,1102,16,1103);x12(15,1,816);ks6:, ptr ;ki6;x6(15,1,1104,16,1105);x12(15,1,818);ks6:, i64 ;ki6;x6(15,1,1106,16,1107);x12(15,1,820);ks6:, ptr ;ki6;x6(15,1,1108,16,1109);x12(15,1,1101);x6(15,1,64,16,34);J68()|B:ki85;E348,1110;T1111?675():676()|B:x6(15,1,50,16,34);x12(15,1,346);ks36: = call i64 @__air_memfd_create(ptr ;ki36;x6(15,1,1112,16,1113);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki86;E348,1114;T1115?677():678()|B:x6(15,1,50,16,34);x12(15,1,346);ks33: = call i64 @__air_ftruncate(i64 ;ki33;x6(15,1,1116,16,1117);x12(15,1,816);ks6:, i64 ;ki6;x6(15,1,1118,16,1119);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki87;E348,1120;T1121?679():680()|B:x6(15,1,50,16,34);x12(15,1,346);ks31: = call ptr @__air_mmap_fd(i64 ;ki31;x6(15,1,1122,16,1123);x12(15,1,816);ks6:, i64 ;ki6;x6(15,1,1124,16,1125);x12(15,1,818);ks6:, i64 ;ki6;x6(15,1,1126,16,1127);x12(15,1,820);x6(15,1,64,16,34);J68()|B:ki88;E348,1128;T1129?681():682()|B:x6(15,1,50,16,34);x12(15,1,346);ks30: = call i64 @__air_munmap(ptr ;ki30;x6(15,1,1130,16,1131);x12(15,1,816);ks6:, i64 ;ki6;x6(15,1,1132,16,1133);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki89;E348,1134;T1135?683():684()|B:x6(15,1,50,16,34);x12(15,1,346);ks32: = call i64 @__air_poll_fds(ptr ;ki32;x6(15,1,1136,16,1137);x12(15,1,816);ks6:, i64 ;ki6;x6(15,1,1138,16,1139);x12(15,1,818);ks6:, i64 ;ki6;x6(15,1,1140,16,1141);x12(15,1,820);x6(15,1,64,16,34);J68()|B:ki90;E348,1142;T1143?697():685()|B:ki58;E348,1144;T1145?686():687()|B:li1,39;!a1146,31;w1,39,1147;ks4:  %t;ki4;x6(15,1,1148,16,1149);x3(15,1,1146);ks34: = getelementptr inbounds i8, ptr ;ki34;x6(15,1,1150,16,1151);x12(15,1,816);x6(15,1,63,16,40);x12(15,1,818);ks3:
+;ki8;x6(15,1,1078,16,1079);J68()|B:ki81;E348,1080;T1081?724():668()|B:ki82;E348,1082;T1083?669():670()|B:x6(15,1,50,16,34);x12(15,1,346);ks36: = call i64 @__air_unix_connect(ptr ;ki36;x6(15,1,1084,16,1085);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki83;E348,1086;T1087?671():672()|B:!a354,29;li7,1088;x6(15,1,50,16,34);x12(15,1,346);ks36: = call i64 @__air_unix_sendmsg(i64 ;ki36;x6(15,1,1090,16,1091);x12(15,1,816);ks6:, ptr ;ki6;x6(15,1,1092,16,1093);x12(15,1,818);ks6:, i64 ;ki6;x6(15,1,1094,16,1095);x12(15,1,820);ks6:, i64 ;ki6;x6(15,1,1096,16,1097);x12(15,1,1089);x6(15,1,64,16,34);J68()|B:ki84;E348,1098;T1099?673():674()|B:!a354,29;li7,1100;x6(15,1,50,16,34);x12(15,1,346);ks36: = call i64 @__air_unix_recvmsg(i64 ;ki36;x6(15,1,1102,16,1103);x12(15,1,816);ks6:, ptr ;ki6;x6(15,1,1104,16,1105);x12(15,1,818);ks6:, i64 ;ki6;x6(15,1,1106,16,1107);x12(15,1,820);ks6:, ptr ;ki6;x6(15,1,1108,16,1109);x12(15,1,1101);x6(15,1,64,16,34);J68()|B:ki85;E348,1110;T1111?675():676()|B:x6(15,1,50,16,34);x12(15,1,346);ks36: = call i64 @__air_memfd_create(ptr ;ki36;x6(15,1,1112,16,1113);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki86;E348,1114;T1115?677():678()|B:x6(15,1,50,16,34);x12(15,1,346);ks33: = call i64 @__air_ftruncate(i64 ;ki33;x6(15,1,1116,16,1117);x12(15,1,816);ks6:, i64 ;ki6;x6(15,1,1118,16,1119);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki87;E348,1120;T1121?679():680()|B:x6(15,1,50,16,34);x12(15,1,346);ks31: = call ptr @__air_mmap_fd(i64 ;ki31;x6(15,1,1122,16,1123);x12(15,1,816);ks6:, i64 ;ki6;x6(15,1,1124,16,1125);x12(15,1,818);ks6:, i64 ;ki6;x6(15,1,1126,16,1127);x12(15,1,820);x6(15,1,64,16,34);J68()|B:ki88;E348,1128;T1129?681():682()|B:x6(15,1,50,16,34);x12(15,1,346);ks30: = call i64 @__air_munmap(ptr ;ki30;x6(15,1,1130,16,1131);x12(15,1,816);ks6:, i64 ;ki6;x6(15,1,1132,16,1133);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki89;E348,1134;T1135?683():684()|B:x6(15,1,50,16,34);x12(15,1,346);ks32: = call i64 @__air_poll_fds(ptr ;ki32;x6(15,1,1136,16,1137);x12(15,1,816);ks6:, i64 ;ki6;x6(15,1,1138,16,1139);x12(15,1,818);ks6:, i64 ;ki6;x6(15,1,1140,16,1141);x12(15,1,820);x6(15,1,64,16,34);J68()|B:ki90;E348,1142;T1143?723():685()|B:ki58;E348,1144;T1145?686():687()|B:li1,39;!a1146,31;w1,39,1147;ks4:  %t;ki4;x6(15,1,1148,16,1149);x3(15,1,1146);ks34: = getelementptr inbounds i8, ptr ;ki34;x6(15,1,1150,16,1151);x12(15,1,816);x6(15,1,63,16,40);x12(15,1,818);ks3:
   ;ki3;x6(15,1,1152,16,1153);x12(15,1,346);ks27: = load <8 x float>, ptr %t;ki27;x6(15,1,1154,16,1155);x3(15,1,1146);ks10:, align 1
 ;ki10;x6(15,1,1156,16,1157);J68()|B:ki59;E348,1158;T1159?688():689()|B:li1,39;!a1160,31;w1,39,1161;ks4:  %t;ki4;x6(15,1,1162,16,1163);x3(15,1,1160);ks34: = getelementptr inbounds i8, ptr ;ki34;x6(15,1,1164,16,1165);x12(15,1,816);x6(15,1,63,16,40);x12(15,1,818);ks21:
   store <8 x float> ;ki21;x6(15,1,1166,16,1167);x12(15,1,820);ks8:, ptr %t;ki8;x6(15,1,1168,16,1169);x3(15,1,1160);ks12:, align 1
   ;ki12;x6(15,1,1170,16,1171);x12(15,1,346);ks16: = add i64 0, 0
-;ki16;x6(15,1,1172,16,1173);J68()|B:ki60;E348,1174;T1175?690():691()|B:x6(15,1,50,16,34);x12(15,1,346);ks48: = call <8 x float> @llvm.fma.v8f32(<8 x float> ;ki48;x6(15,1,1176,16,1177);x12(15,1,816);ks14:, <8 x float> ;ki14;x6(15,1,1178,16,1179);x12(15,1,818);ks14:, <8 x float> ;ki14;x6(15,1,1180,16,1181);x12(15,1,820);x6(15,1,64,16,34);J68()|B:ki61;E348,1182;T1183?692():693()|B:x6(15,1,50,16,34);x12(15,1,346);ks30: = extractelement <8 x float> ;ki30;x6(15,1,1184,16,1185);x12(15,1,816);x6(15,1,63,16,40);x12(15,1,818);x2(15,1,36);J68()|B:ki62;E348,1186;T1187?694():695()|B:x6(15,1,50,16,34);x12(15,1,346);ks69: = call float @llvm.vector.reduce.fadd.v8f32(float -0.0, <8 x float> ;ki69;x6(15,1,1188,16,1189);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki65;E348,1190;T1191?696():618()|B:li1,39;!a1192,31;w1,39,1193;ks5:  %tv;ki5;x6(15,1,1194,16,1195);x3(15,1,1192);ks43: = insertelement <8 x float> poison, float ;ki43;x6(15,1,1196,16,1197);x12(15,1,816);ks10:, i32 0
-  ;ki10;x6(15,1,1198,16,1199);x12(15,1,346);ks32: = shufflevector <8 x float> %tv;ki32;x6(15,1,1200,16,1201);x3(15,1,1192);ks48:, <8 x float> poison, <8 x i32> zeroinitializer
-;ki48;x6(15,1,1202,16,1203);J68()|B:x6(15,1,50,16,34);x12(15,1,346);ks32: = call i64 @__air_fd_close(i64 ;ki32;x6(15,1,1204,16,1205);x12(15,1,816);x6(15,1,64,16,34);J68()|B:li1,39;!a1206,31;w1,39,1207;ks4:  %t;ki4;x6(15,1,1208,16,1209);x3(15,1,1206);ks34: = getelementptr inbounds i8, ptr ;ki34;x6(15,1,1210,16,1211);x12(15,1,816);x6(15,1,63,16,40);x12(15,1,818);ks5:
-  %w;ki5;x6(15,1,1212,16,1213);x3(15,1,1206);ks13: = trunc i64 ;ki13;x6(15,1,1214,16,1215);x12(15,1,820);ks22: to i16
-  store i16 %w;ki22;x6(15,1,1216,16,1217);x3(15,1,1206);ks8:, ptr %t;ki8;x6(15,1,1218,16,1219);x3(15,1,1206);ks12:, align 1
-  ;ki12;x6(15,1,1220,16,1221);x12(15,1,346);ks16: = add i64 0, 0
-;ki16;x6(15,1,1222,16,1223);J68()$Fippii:Bppii:ki0;ki1;ki2;ki6;m2,7;m3,7;li0,8;li0,9;E10,11;T12?1():6()|B:!a8,5;!a9,5;li0,13;li0,14;!a8,6;!a9,6;li0,17;li0,18;E19,20;T21?2(4):6()|Bi:L22,19;T23?3():5()|B:!a15,22;!a16,22;li1,24;li1,25;E26,27;T28?4():6()|B:!a22,5;J2(29)|B:R5|B:R4$Fipppii:Bpppii:ki0;ki1;ki3;ki4;ki5;ki12;m3,9;!a11,7;!a11,8;li0,12;li0,13;J1(5)|Bi:L16,15;T17?2():7()|B:!a14,16;m18,10;li1,19;!a19,6;li1,21;!a19,7;li1,23;E20,5;T25?3():5()|B:E22,5;T26?4():5()|B:E24,4;T27?6():5()|B:!a16,6;J1(28)|B:R6|B:R5$Fipppii:Bpppii:ki0;ki1;ki3;ki4;ki5;ki12;m3,9;!a11,7;!a11,8;li0,12;li0,13;J1(5)|Bi:L16,15;T17?2():7()|B:!a14,16;m18,10;li1,19;!a19,6;li1,21;!a19,7;li1,23;E20,5;T25?3():5()|B:E22,5;T26?4():5()|B:E24,4;T27?6():5()|B:!a16,6;J1(28)|B:!a19,8;li1,29;li2,30;R31|B:R5$Fipppppppi:Bpppppppi:ki0;ki1;ki2;ki3;ki4;ki5;ki6;ki7;ki8;ki11;ki12;ki19;ki30;ki31;ki32;m7,14;li2,23;E24,8;T25?1():57()|B:!a23,12;li2,26;E27,12;T28?2():57()|B:!a23,11;li2,29;!a23,10;li2,31;!a30,9;!a30,10;!a30,11;m30,13;m33,13;m34,13;m35,13;!a37,9;li3,40;E41,10;T42?3():57()|B:!a36,12;li3,43;G44,8;T45?4():57()|B:!a37,12;li3,46;E47,10;T48?5():57()|B:!a38,12;li3,49;E50,13;T51?6():57()|B:!a39,12;li3,52;E53,9;T54?7():57()|B:!a36,11;li3,55;!s44,9;!a56,57;m58,18;li4,59;!a59,12;li4,61;!a59,15;li4,63;!a59,16;li4,65;E60,20;T67?8():57()|B:E62,9;T68?9():57()|B:E66,10;T69?10():57()|B:li5,64;!a64,9;li5,71;!a37,10;li3,73;!a74,9;!a37,11;li3,76;m77,18;li4,78;!a78,11;li4,80;!a78,12;li4,82;!a78,13;li4,84;!a77,9;m86,18;li4,87;!a87,12;li4,89;!a87,13;li4,91;!a87,14;li4,93;E79,19;T95?11():57()|B:E88,21;T96?12():57()|B:E90,81;T97?13():57()|B:E92,10;T98?14():57()|B:E94,11;T99?15():57()|B:c31(3,4,6,30,85);E100,9;T101?16():57()|B:c32(3,4,6,30,85);E102,8;T103?17():57()|B:E83,74;T104?18():19()|B:J21(75,70,72)|B:E83,75;T105?20():57()|B:J21(74,72,70)|Biii:!a39,11;li3,109;m110,18;li4,111;!a111,12;li4,113;E112,22;T115?22():57()|B:E114,106;T116?23():57()|B:!a38,11;li3,117;m118,18;!a118,9;m120,18;!a118,10;m122,18;!a118,11;m124,18;!a118,12;m126,18;li4,119;li4,121;li4,123;li4,125;li4,127;E128,16;T133?24():57()|B:E129,14;T134?25():57()|B:E130,17;T135?26():57()|B:E131,15;T136?27():57()|B:E132,20;T137?28():57()|B:!a119,11;li4,138;!a119,12;li4,140;!a119,13;li4,142;!a121,11;li4,144;!a121,12;li4,146;!a121,13;li4,148;!a123,11;li4,150;!a123,12;li4,152;!a123,13;li4,154;!a125,11;li4,156;!a125,12;li4,158;!a125,13;li4,160;!a127,12;li4,162;!a127,15;li4,164;!a127,16;li4,166;E141,106;T168?29():57()|B:E147,139;T169?30():57()|B:E153,145;T170?31():57()|B:E159,83;T171?32():57()|B:E163,9;T172?33():57()|B:E167,10;T173?34():57()|B:li5,165;!a165,9;li5,175;E83,74;T177?35():37()|B:E174,157;T178?36():57()|B:E176,151;T179?39():57()|B:E174,151;T180?38():57()|B:E176,157;T181?39():57()|B:c31(3,4,6,30,143);c31(3,4,6,30,149);c31(3,4,6,30,155);c31(3,4,6,30,161);E182,9;T186?40():57()|B:E183,9;T187?41():57()|B:E184,9;T188?42():57()|B:E185,9;T189?43():57()|B:c32(3,4,6,30,143);c32(3,4,6,30,149);c32(3,4,6,30,155);c32(3,4,6,30,161);E193,9;T194?44():57()|B:G192,8;T195?45():57()|B:!a192,9;A192,196;E197,8;T198?46():57()|B:c31(3,4,6,30,107);c31(3,4,6,30,108);E199,9;T201?48():47()|B:L107,32;T202?48():57()|B:E200,9;T203?50():49()|B:L108,32;T204?50():57()|B:ks27:b0:
+;ki16;x6(15,1,1172,16,1173);J68()|B:ki60;E348,1174;T1175?690():691()|B:x6(15,1,50,16,34);x12(15,1,346);ks48: = call <8 x float> @llvm.fma.v8f32(<8 x float> ;ki48;x6(15,1,1176,16,1177);x12(15,1,816);ks14:, <8 x float> ;ki14;x6(15,1,1178,16,1179);x12(15,1,818);ks14:, <8 x float> ;ki14;x6(15,1,1180,16,1181);x12(15,1,820);x6(15,1,64,16,34);J68()|B:ki61;E348,1182;T1183?692():693()|B:x6(15,1,50,16,34);x12(15,1,346);ks30: = extractelement <8 x float> ;ki30;x6(15,1,1184,16,1185);x12(15,1,816);x6(15,1,63,16,40);x12(15,1,818);x2(15,1,36);J68()|B:ki62;E348,1186;T1187?694():695()|B:x6(15,1,50,16,34);x12(15,1,346);ks69: = call float @llvm.vector.reduce.fadd.v8f32(float -0.0, <8 x float> ;ki69;x6(15,1,1188,16,1189);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki65;E348,1190;T1191?722():696()|B:ki41;E348,1192;T1193?697():698()|B:x6(15,1,50,16,34);x12(15,1,346);ks32: = call ptr @__air_dir_open(ptr ;ki32;x6(15,1,1194,16,1195);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki42;E348,1196;T1197?699():700()|B:x6(15,1,50,16,34);x12(15,1,346);ks32: = call i64 @__air_dir_next(ptr ;ki32;x6(15,1,1198,16,1199);x12(15,1,816);ks6:, ptr ;ki6;x6(15,1,1200,16,1201);x12(15,1,818);ks6:, ptr ;ki6;x6(15,1,1202,16,1203);x12(15,1,820);x6(15,1,64,16,34);J68()|B:ki43;E348,1204;T1205?701():702()|B:x6(15,1,50,16,34);x12(15,1,346);ks33: = call i64 @__air_dir_close(ptr ;ki33;x6(15,1,1206,16,1207);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki44;E348,1208;T1209?703():704()|B:x6(15,1,50,16,34);x12(15,1,346);ks28: = call i64 @__air_stat(ptr ;ki28;x6(15,1,1210,16,1211);x12(15,1,816);ks6:, ptr ;ki6;x6(15,1,1212,16,1213);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki45;E348,1214;T1215?705():706()|B:x6(15,1,50,16,34);x12(15,1,346);ks29: = call i64 @__air_mkdir(ptr ;ki29;x6(15,1,1216,16,1217);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki46;E348,1218;T1219?707():708()|B:x6(15,1,50,16,34);x12(15,1,346);ks30: = call i64 @__air_remove(ptr ;ki30;x6(15,1,1220,16,1221);x12(15,1,816);x6(15,1,64,16,34);J68()|B:ki47;E348,1222;T1223?709():710()|B:x6(15,1,50,16,34);x12(15,1,346);ks30: = call i64 @__air_rename(ptr ;ki30;x6(15,1,1224,16,1225);x12(15,1,816);ks6:, ptr ;ki6;x6(15,1,1226,16,1227);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki48;E348,1228;T1229?711():712()|B:x6(15,1,50,16,34);x12(15,1,346);ks34: = call i64 @__air_tcp_listen(ptr ;ki34;x6(15,1,1230,16,1231);x12(15,1,816);x6(15,1,63,16,40);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki49;E348,1232;T1233?713():714()|B:li1,39;!a1234,31;w1,39,1235;ks4:  %t;ki4;x6(15,1,1236,16,1237);x3(15,1,1234);ks13: = trunc i64 ;ki13;x6(15,1,1238,16,1239);x12(15,1,816);ks12: to i32
+  %w;ki12;x6(15,1,1240,16,1241);x3(15,1,1234);ks26: = call i32 @accept(i32 %t;ki26;x6(15,1,1242,16,1243);x3(15,1,1234);ks24:, ptr null, ptr null)
+  ;ki24;x6(15,1,1244,16,1245);x12(15,1,346);ks14: = sext i32 %w;ki14;x6(15,1,1246,16,1247);x3(15,1,1234);ks8: to i64
+;ki8;x6(15,1,1248,16,1249);J68()|B:ki53;E348,1250;T1251?715():716()|B:li1,39;!a1252,31;w1,39,1253;ks4:  %t;ki4;x6(15,1,1254,16,1255);x3(15,1,1252);ks11: = mul i64 ;ki11;x6(15,1,1256,16,1257);x12(15,1,816);ks11:, 1000
+  %w;ki11;x6(15,1,1258,16,1259);x3(15,1,1252);ks15: = trunc i64 %t;ki15;x6(15,1,1260,16,1261);x3(15,1,1252);ks33: to i32
+  call i32 @usleep(i32 %w;ki33;x6(15,1,1262,16,1263);x3(15,1,1252);ks4:)
+  ;ki4;x6(15,1,1264,16,1265);x12(15,1,346);ks16: = add i64 0, 0
+;ki16;x6(15,1,1266,16,1267);J68()|B:ki54;E348,1268;T1269?717():718()|B:x6(15,1,50,16,34);x12(15,1,346);ks29: = call i64 @__air_epoch_s()
+;ki29;x6(15,1,1270,16,1271);J68()|B:ki55;E348,1272;T1273?719():720()|B:x6(15,1,50,16,34);x12(15,1,346);ks34: = call i64 @__air_shell_open(ptr ;ki34;x6(15,1,1274,16,1275);x12(15,1,816);ks6:, ptr ;ki6;x6(15,1,1276,16,1277);x12(15,1,818);x6(15,1,64,16,34);J68()|B:ki56;E348,1278;T1279?721():618()|B:x6(15,1,50,16,34);x12(15,1,346);ks32: = call i64 @__air_tcp_poll(i64 ;ki32;x6(15,1,1280,16,1281);x12(15,1,816);x6(15,1,63,16,40);x12(15,1,818);x6(15,1,64,16,34);J68()|B:li1,39;!a1282,31;w1,39,1283;ks5:  %tv;ki5;x6(15,1,1284,16,1285);x3(15,1,1282);ks43: = insertelement <8 x float> poison, float ;ki43;x6(15,1,1286,16,1287);x12(15,1,816);ks10:, i32 0
+  ;ki10;x6(15,1,1288,16,1289);x12(15,1,346);ks32: = shufflevector <8 x float> %tv;ki32;x6(15,1,1290,16,1291);x3(15,1,1282);ks48:, <8 x float> poison, <8 x i32> zeroinitializer
+;ki48;x6(15,1,1292,16,1293);J68()|B:x6(15,1,50,16,34);x12(15,1,346);ks32: = call i64 @__air_fd_close(i64 ;ki32;x6(15,1,1294,16,1295);x12(15,1,816);x6(15,1,64,16,34);J68()|B:li1,39;!a1296,31;w1,39,1297;ks4:  %t;ki4;x6(15,1,1298,16,1299);x3(15,1,1296);ks34: = getelementptr inbounds i8, ptr ;ki34;x6(15,1,1300,16,1301);x12(15,1,816);x6(15,1,63,16,40);x12(15,1,818);ks5:
+  %w;ki5;x6(15,1,1302,16,1303);x3(15,1,1296);ks13: = trunc i64 ;ki13;x6(15,1,1304,16,1305);x12(15,1,820);ks22: to i16
+  store i16 %w;ki22;x6(15,1,1306,16,1307);x3(15,1,1296);ks8:, ptr %t;ki8;x6(15,1,1308,16,1309);x3(15,1,1296);ks12:, align 1
+  ;ki12;x6(15,1,1310,16,1311);x12(15,1,346);ks16: = add i64 0, 0
+;ki16;x6(15,1,1312,16,1313);J68()$Fippii:Bppii:ki0;ki1;ki2;ki6;m2,7;m3,7;li0,8;li0,9;E10,11;T12?1():6()|B:!a8,5;!a9,5;li0,13;li0,14;!a8,6;!a9,6;li0,17;li0,18;E19,20;T21?2(4):6()|Bi:L22,19;T23?3():5()|B:!a15,22;!a16,22;li1,24;li1,25;E26,27;T28?4():6()|B:!a22,5;J2(29)|B:R5|B:R4$Fipppii:Bpppii:ki0;ki1;ki3;ki4;ki5;ki12;m3,9;!a11,7;!a11,8;li0,12;li0,13;J1(5)|Bi:L16,15;T17?2():7()|B:!a14,16;m18,10;li1,19;!a19,6;li1,21;!a19,7;li1,23;E20,5;T25?3():5()|B:E22,5;T26?4():5()|B:E24,4;T27?6():5()|B:!a16,6;J1(28)|B:R6|B:R5$Fipppii:Bpppii:ki0;ki1;ki3;ki4;ki5;ki12;m3,9;!a11,7;!a11,8;li0,12;li0,13;J1(5)|Bi:L16,15;T17?2():7()|B:!a14,16;m18,10;li1,19;!a19,6;li1,21;!a19,7;li1,23;E20,5;T25?3():5()|B:E22,5;T26?4():5()|B:E24,4;T27?6():5()|B:!a16,6;J1(28)|B:!a19,8;li1,29;li2,30;R31|B:R5$Fipppppppi:Bpppppppi:ki0;ki1;ki2;ki3;ki4;ki5;ki6;ki7;ki8;ki11;ki12;ki19;ki30;ki31;ki32;m7,14;li2,23;E24,8;T25?1():57()|B:!a23,12;li2,26;E27,12;T28?2():57()|B:!a23,11;li2,29;!a23,10;li2,31;!a30,9;!a30,10;!a30,11;m30,13;m33,13;m34,13;m35,13;!a37,9;li3,40;E41,10;T42?3():57()|B:!a36,12;li3,43;G44,8;T45?4():57()|B:!a37,12;li3,46;E47,10;T48?5():57()|B:!a38,12;li3,49;E50,13;T51?6():57()|B:!a39,12;li3,52;E53,9;T54?7():57()|B:!a36,11;li3,55;!s44,9;!a56,57;m58,18;li4,59;!a59,12;li4,61;!a59,15;li4,63;!a59,16;li4,65;E60,20;T67?8():57()|B:E62,9;T68?9():57()|B:E66,10;T69?10():57()|B:li5,64;!a64,9;li5,71;!a37,10;li3,73;!a74,9;!a37,11;li3,76;m77,18;li4,78;!a78,11;li4,80;!a78,12;li4,82;!a78,13;li4,84;!a77,9;m86,18;li4,87;!a87,12;li4,89;!a87,13;li4,91;!a87,14;li4,93;E79,19;T95?11():57()|B:E88,21;T96?12():57()|B:E90,81;T97?13():57()|B:E92,10;T98?14():57()|B:E94,11;T99?15():57()|B:c31(3,4,6,30,85);E100,9;T101?16():57()|B:c32(3,4,6,30,85);E102,8;T103?17():57()|B:E83,74;T104?18():19()|B:J21(75,70,72)|B:E83,75;T105?20():57()|B:J21(74,72,70)|Biii:!a39,11;li3,109;m110,18;li4,111;!a111,12;li4,113;E112,22;T115?22():57()|B:E114,106;T116?23():57()|B:!a38,11;li3,117;m118,18;!a118,9;m120,18;!a118,10;m122,18;!a118,11;m124,18;!a118,12;m126,18;li4,119;li4,121;li4,123;li4,125;li4,127;E128,16;T133?24():57()|B:E129,14;T134?25():57()|B:E130,17;T135?26():57()|B:E131,15;T136?27():57()|B:E132,20;T137?28():57()|B:!a119,11;li4,138;!a119,12;li4,140;!a119,13;li4,142;!a121,11;li4,144;!a121,12;li4,146;!a121,13;li4,148;!a123,11;li4,150;!a123,12;li4,152;!a123,13;li4,154;!a125,11;li4,156;!a125,12;li4,158;!a125,13;li4,160;!a127,12;li4,162;!a127,15;li4,164;!a127,16;li4,166;E141,106;T168?29():57()|B:E147,139;T169?30():57()|B:E153,145;T170?31():57()|B:E159,83;T171?32():57()|B:E163,9;T172?33():57()|B:E167,10;T173?34():57()|B:li5,165;!a165,9;li5,175;E83,74;T177?35():37()|B:E174,157;T178?36():57()|B:E176,151;T179?39():57()|B:E174,151;T180?38():57()|B:E176,157;T181?39():57()|B:c31(3,4,6,30,143);c31(3,4,6,30,149);c31(3,4,6,30,155);c31(3,4,6,30,161);E182,9;T186?40():57()|B:E183,9;T187?41():57()|B:E184,9;T188?42():57()|B:E185,9;T189?43():57()|B:c32(3,4,6,30,143);c32(3,4,6,30,149);c32(3,4,6,30,155);c32(3,4,6,30,161);E193,9;T194?44():57()|B:G192,8;T195?45():57()|B:!a192,9;A192,196;E197,8;T198?46():57()|B:c31(3,4,6,30,107);c31(3,4,6,30,108);E199,9;T201?48():47()|B:L107,32;T202?48():57()|B:E200,9;T203?50():49()|B:L108,32;T204?50():57()|B:ks27:b0:
   %lcg_n0 = add i64 0, ;ki27;x6(0,1,205,8,206);T201?51():52()|B:c32(3,4,6,30,107);x4(0,1,207);J53()|B:ks2:%r;ki2;x6(0,1,208,8,209);x3(0,1,107);J53()|B:ks24:
   %lcg_s0 = add i64 0, ;ki24;x6(0,1,210,8,211);T203?54():55()|B:c32(3,4,6,30,108);x4(0,1,212);J56()|B:ks2:%r;ki2;x6(0,1,213,8,214);x3(0,1,108);J56()|B:ks318:
   %lcg_pos = icmp sgt i64 %lcg_n0, 0
