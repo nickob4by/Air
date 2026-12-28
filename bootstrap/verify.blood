@@ -487,9 +487,9 @@ pub fn verify(m: Module) -> Verified fails { AirError } {
                         let id = inst.a
                         let want_arity: u32 = match id {
                             6 | 38 | 54 => 0,
-                            1 | 9 | 10 | 12 | 16 | 17 | 24 | 25 | 30 | 31 | 33 | 34 | 44 | 47 | 48 | 55 | 56 | 57 | 58 | 61 | 63 => 2,
-                            0 | 4 | 5 | 7 | 8 | 11 | 18 | 19 | 20 | 21 | 22 | 28 | 29 | 35 | 36 | 39 | 40 | 41 | 43 | 45 | 46 | 49 | 52 | 53 | 62 | 64 | 65 => 1,
-                            2 | 3 | 13 | 14 | 15 | 23 | 26 | 27 | 32 | 37 | 42 | 50 | 51 | 59 | 60 => 3,
+                            1 | 9 | 10 | 12 | 16 | 17 | 24 | 25 | 30 | 31 | 33 | 34 | 44 | 47 | 48 | 55 | 56 | 57 | 58 | 61 | 63 | 75 | 76 | 80 => 2,
+                            0 | 4 | 5 | 7 | 8 | 11 | 18 | 19 | 20 | 21 | 22 | 28 | 29 | 35 | 36 | 39 | 40 | 41 | 43 | 45 | 46 | 49 | 52 | 53 | 62 | 64 | 65 | 70 | 71 | 72 | 73 | 74 | 77 | 78 | 79 => 1,
+                            2 | 3 | 13 | 14 | 15 | 23 | 26 | 27 | 32 | 37 | 42 | 50 | 51 | 59 | 60 | 81 => 3,
                             _ => fail AirError { code: 3, at: ip },
                         }
                         if inst.arg_len != want_arity {
@@ -526,6 +526,8 @@ pub fn verify(m: Module) -> Verified fails { AirError } {
                                 50 | 51 => if ai == 1 { got == TypeTag.Ptr } else { is_int(got) },
                                 57 => if ai == 0 { got == TypeTag.Ptr } else { is_int(got) },
                                 65 => got == TypeTag.F32,
+                                70 | 71 | 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 => got == TypeTag.F64,
+                                80 | 81 => if ai == 0 { got == TypeTag.Ptr } else { is_int(got) },
                                 58 => if ai == 0 { got == TypeTag.Ptr } else { is_int(got) },
                                 59 => if ai == 0 { got == TypeTag.Ptr } else if ai == 1 { is_int(got) } else { got == TypeTag.V8F32 },
                                 60 => got == TypeTag.V8F32,
@@ -539,10 +541,10 @@ pub fn verify(m: Module) -> Verified fails { AirError } {
                         }
                         let want_ret: TypeTag = match id {
                             0 | 1 | 7 | 11 | 12 | 13 | 14 | 39 | 41 => TypeTag.Ptr,
-                            2 | 3 | 4 | 5 | 6 | 8 | 9 | 10 | 15 | 26 | 27 | 32 | 33 | 35 | 38 | 40 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57 | 59 | 63 | 64 => TypeTag.I64,
+                            2 | 3 | 4 | 5 | 6 | 8 | 9 | 10 | 15 | 26 | 27 | 32 | 33 | 35 | 38 | 40 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57 | 59 | 63 | 64 | 81 => TypeTag.I64,
                             16 | 17 | 18 | 19 | 20 | 21 => arg0_ty,
-                            22 | 23 | 34 | 36 => TypeTag.F64,
-                            24 | 25 => TypeTag.U64,
+                            22 | 23 | 34 | 36 | 70 | 71 | 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 => TypeTag.F64,
+                            24 | 25 | 80 => TypeTag.U64,
                             28 | 30 => TypeTag.V4I64,
                             29 | 31 | 37 => TypeTag.V4F64,
                             58 | 60 | 65 => TypeTag.V8F32,

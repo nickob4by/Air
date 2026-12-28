@@ -128,3 +128,29 @@ test "verifies and emits FnRef (h) and CallIndirect (I)" {
     let r_bad_fp = try { verify(m_bad_fp)? }
     assert r_bad_fp is .Err(e) && e.code == 4
 }
+
+test "verifies and emits libm math intrinsics Y70-Y79 and 16-bit LE ops Y80-Y81" {
+    let m = parse("A1Ffff:Bff:Y70(0);Y71(0);Y72(0);Y73(0);Y74(0);Y75(0,1);Y76(0,1);Y77(0);Y78(0);Y79(0);!a2,3;!a12,4;!a13,5;!a14,6;!a15,7;!a16,8;!a17,9;!a18,10;!a19,11;R20")?
+    let v = verify(m)?
+    let ll = emit_llvm(m, v, false)?
+    assert ll.contains("call double @floor(")
+    assert ll.contains("call double @ceil(")
+    assert ll.contains("call double @round(")
+    assert ll.contains("call double @sin(")
+    assert ll.contains("call double @cos(")
+    assert ll.contains("call double @atan2(")
+    assert ll.contains("call double @pow(")
+    assert ll.contains("call double @exp(")
+    assert ll.contains("call double @log(")
+    assert ll.contains("call double @fabs(")
+
+    let bad_sin = parse("A1Ffi:Bi:Y73(0);R1")?
+    let r_bad = try { verify(bad_sin)? }
+    assert r_bad is .Err(e) && e.code == 4
+
+    let m16 = parse("A1Fupi:Bpi:Y81(0,1,1);Y80(0,1);R3")?
+    let v16 = verify(m16)?
+    let ll16 = emit_llvm(m16, v16, false)?
+    assert ll16.contains("load i16, ptr")
+    assert ll16.contains("store i16 ")
+}

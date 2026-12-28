@@ -95,7 +95,7 @@ priv fn compute_pure(m: Module) -> Vec<bool> {
                     (inst.a >= 16 && inst.a <= 23) ||
                     inst.a == 28 || inst.a == 29 ||
                     (inst.a >= 33 && inst.a <= 37) ||
-                    inst.a == 65 || (inst.a >= 60 && inst.a <= 62)
+                    inst.a == 65 || (inst.a >= 60 && inst.a <= 62) || (inst.a >= 70 && inst.a <= 79)
                 )
                 if op == OpKind.Load || op == OpKind.LoadByte || op == OpKind.Store || op == OpKind.StoreByte || op == OpKind.CallIndirect || impure_intr {
                     pure[fi] = false
@@ -224,6 +224,16 @@ priv fn emit_intrinsic_decls(mut out: std.bytes.Bytes) {
     out.push_str("declare i64 @llvm.ctpop.i64(i64) nounwind memory(none)\n")
     out.push_str("declare double @llvm.sqrt.f64(double) nounwind memory(none)\n")
     out.push_str("declare double @llvm.fma.f64(double, double, double) nounwind memory(none)\n")
+    out.push_str("declare double @floor(double) nounwind memory(none)\n")
+    out.push_str("declare double @ceil(double) nounwind memory(none)\n")
+    out.push_str("declare double @round(double) nounwind memory(none)\n")
+    out.push_str("declare double @sin(double) nounwind memory(none)\n")
+    out.push_str("declare double @cos(double) nounwind memory(none)\n")
+    out.push_str("declare double @atan2(double, double) nounwind memory(none)\n")
+    out.push_str("declare double @pow(double, double) nounwind memory(none)\n")
+    out.push_str("declare double @exp(double) nounwind memory(none)\n")
+    out.push_str("declare double @log(double) nounwind memory(none)\n")
+    out.push_str("declare double @fabs(double) nounwind memory(none)\n")
     out.push_str("declare i64 @llvm.vector.reduce.add.v4i64(<4 x i64>) nounwind memory(none)\n")
     out.push_str("declare double @llvm.vector.reduce.fadd.v4f64(double, <4 x double>) nounwind memory(none)\n")
     out.push_str("declare <4 x double> @llvm.fma.v4f64(<4 x double>, <4 x double>, <4 x double>) nounwind memory(none)\n")
@@ -1549,6 +1559,89 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, guard: bool, e
                             out.push_str(" = shufflevector <8 x float> %tv")
                             out.push_u64(tmp_id)
                             out.push_str(", <8 x float> poison, <8 x i32> zeroinitializer\n")
+                            tmp_id += 1
+                        },
+                        70 | 71 | 72 | 73 | 74 | 77 | 78 | 79 => {
+                            let fn_name = match id {
+                                70 => "floor",
+                                71 => "ceil",
+                                72 => "round",
+                                73 => "sin",
+                                74 => "cos",
+                                77 => "exp",
+                                78 => "log",
+                                _ => "fabs",
+                            }
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call double @")
+                            out.push_str(fn_name)
+                            out.push_str("(double ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        75 | 76 => {
+                            let fn_name = if id == 75 { "atan2" } else { "pow" }
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call double @")
+                            out.push_str(fn_name)
+                            out.push_str("(double ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", double ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(")\n")
+                        },
+                        80 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_chk(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(", i64 2)\n")
+                            }
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = getelementptr inbounds i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n  %w")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = load i16, ptr %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(", align 1\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = zext i16 %w")
+                            out.push_u64(tmp_id)
+                            out.push_str(" to i64\n")
+                            tmp_id += 1
+                        },
+                        81 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_chk(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(", i64 2)\n")
+                            }
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = getelementptr inbounds i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n  %w")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = trunc i64 ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(" to i16\n  store i16 %w")
+                            out.push_u64(tmp_id)
+                            out.push_str(", ptr %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(", align 1\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = add i64 0, 0\n")
                             tmp_id += 1
                         },
                         58 => {
