@@ -22,7 +22,7 @@ Here’s a complete Air function that returns **three times its first argument p
 A1Fiii:Bii:ki3;m0,2;a3,1;R4
 ```
 
-The two arguments are values `0` and `1`. The constant `ki3` becomes value `2`. The multiply and add produce values `3` and `4`, and `R4` returns the result. For larger programs, [the assembler](tools/air_asm/) lets you use named variables, labels, and comments.
+The two arguments are values `0` and `1`. The constant `ki3` becomes value `2`. The multiply and add produce values `3` and `4`, and `R4` returns the result. For larger programs, [the assembler](tools/air_asm/) lets you use named variables, labels, `const` definitions, `include` directives (with cycle detection), line-numbered errors, and comments.
 
 ## Try Air
 
@@ -36,6 +36,17 @@ air build examples/hello.air -o build/bin/hello
 ```
 
 **Starting from source?** Follow the [Blood bootstrap instructions](docs/build.md#from-a-fresh-checkout) or the [Windows guide](docs/windows.md). You can also try [Air Web](#air-web) with Node alone.
+
+### Pure-Air Native Capabilities (Bootstrap Compiler)
+
+The [Blood bootstrap compiler](bootstrap/) (`build/bin/bootstrap`) supports building standalone, zero-dependency Linux desktop and document tools in pure Air:
+
+- **Indirect calls & dispatch tables:** `h<fn>` (function pointer ref) and `I<ret><fp>(<args>)` (indirect call, including `v` void returns).
+- **Unified intrinsic table:** `Y57` (`tcp_connect`) and `Y65` (`v8f32_splat`) with strict verifier arity/type checks (resolving the prior `Y57` mismatch).
+- **Math & binary formats:** Pure `libm` intrinsics `Y70`–`Y79` (`floor`, `ceil`, `round`, `sin`, `cos`, `atan2`, `pow`, `exp`, `log`, `fabs`) and unaligned 16-bit LE load/store `Y80`–`Y81`.
+- **Pure-Air Wayland / POSIX OS ops:** `Y82`–`Y90` (`unix_connect`, `unix_sendmsg`/`recvmsg` with `SCM_RIGHTS`, `memfd_create`, `ftruncate`, `mmap_fd`, `munmap`, `poll_fds`, `fd_close`).
+
+See [spec/agent.md](spec/agent.md) and the [pure-Air foundations design](docs/superpowers/specs/2026-12-29-pure-air-foundations-design.md) for details.
 
 ### How the pieces fit together
 
@@ -106,12 +117,14 @@ The compiled importer handles selected straight-line integer functions from Wasm
 | --- | --- |
 | [Compiler](compiler/) · [Bootstrap](bootstrap/) | Self-hosted compiler, Blood implementation, verifier, and VM |
 | [Specification](spec/) · [Examples](examples/) | Instruction encoding, error codes, and sample programs |
-| [Library](lib/) | Buffers, maps, JSON scanning, checksums, and hashing |
+| [Library](lib/) | Buffers, maps, JSON scanning, checksums, hashing, software canvas (`canvas.airs`), 5×7 bitmap font (`font8.airs`), and RFC 1951 DEFLATE/INFLATE (`inflate.airs`) |
 | [Tools](tools/) | Assembler, Wasm backend, Airverything, browser engine, air-pressure, and psi |
 | [Applications](apps/) | OCR, PDF Renamer, and Voucher Finder |
 | [Benchmarks](bench/) | Source programs, runners, and [native results](bench/results.md) |
 
 ## Verify a build
+
+[Air Observer](tools/observer/README.md) compares both compilers, logs local checks and generates improvement reports. Run `make observe` for a single assessment.
 
 ```sh
 make check          # Core source checks and Air Web tests
