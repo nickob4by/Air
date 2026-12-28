@@ -5217,6 +5217,8 @@ fn ^f29 vpppppppppppppppp
     T%r137?@b1():@b2()
   blk @b1
     x^f27(%r15,%r1)
+    let %th_nf = li%r1,%r34
+    x^f34(%r15,%r1,%r2,%r5,%th_nf)
     J@b2()
   blk @b2
     let %r138 = li%r1,%r18
@@ -9114,7 +9116,37 @@ fn ^f29 vpppppppppppppppp
   blk @b672
     let %yk_56 = ki56
     let %yk_e56 = E%r344,%yk_56
-    T%yk_e56?@b672_56():@b606()
+    T%yk_e56?@b672_56():@b673()
+  blk @b673
+    let %yk_63 = ki63
+    let %yk_e63 = E%r344,%yk_63
+    T%yk_e63?@b673_63():@b674()
+  blk @b673_63
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_63a = ks" = call i64 @__air_spawn(i64 "
+    let %yl_63a = ki29
+    x^f6(%r15,%r1,%ys_63a,%r16,%yl_63a)
+    x^f12(%r15,%r1,%r789)
+    let %ys_63b = ks", ptr "
+    let %yl_63b = ki6
+    x^f6(%r15,%r1,%ys_63b,%r16,%yl_63b)
+    x^f12(%r15,%r1,%r791)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b674
+    let %yk_64 = ki64
+    let %yk_e64 = E%r344,%yk_64
+    T%yk_e64?@b674_64():@b606()
+  blk @b674_64
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_64a = ks" = call i64 @__air_join(i64 "
+    let %yl_64a = ki28
+    x^f6(%r15,%r1,%ys_64a,%r16,%yl_64a)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
   blk @b672_56
     x^f6(%r15,%r1,%r50,%r16,%r34)
     x^f12(%r15,%r1,%r342)
@@ -9684,3 +9716,147 @@ fn ^f31 ipppppppi
     R%c1
   blk @fail
     R%c0
+
+fn ^f34 vppppi
+  blk @entry %out:p %st:p %funcs:p %fparams:p %nf:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c4 = ki4
+    let %c6 = ki6
+    let %c15 = ki15
+    let %td_hdr = ks"declare i32 @pthread_create(ptr, ptr, ptr, ptr) nounwind\ndeclare i32 @pthread_join(i64, ptr) nounwind\n"
+    let %td_hl = ki102
+    x^f6(%out,%st,%td_hdr,%c0,%td_hl)
+    J@tloop(%c0)
+  blk @tloop %i:i
+    let %more = L%i,%nf
+    T%more?@tchk():@sp_hdr()
+  blk @tchk
+    let %fo = m%i,%c6
+    let %ret = li%funcs,%fo
+    let %ps_o = !a%fo,%c1
+    let %ps = li%funcs,%ps_o
+    let %pl_o = !a%fo,%c2
+    let %pl = li%funcs,%pl_o
+    let %ok_r = E%ret,%c0
+    T%ok_r?@tchk2():@tnx()
+  blk @tchk2
+    let %ok_l = E%pl,%c1
+    T%ok_l?@tchk3():@tnx()
+  blk @tchk3
+    let %p0 = li%fparams,%ps
+    let %pt = A%p0,%c15
+    let %ok_p = E%pt,%c4
+    T%ok_p?@temit():@tnx()
+  blk @temit
+    let %ts1 = ks"define internal ptr @__air_th_f"
+    let %tl1 = ki31
+    x^f6(%out,%st,%ts1,%c0,%tl1)
+    x^f3(%out,%st,%i)
+    let %ts2 = ks"(ptr %ctx) nounwind {\nentry:\n  %r = call i64 @f"
+    let %tl2 = ki47
+    x^f6(%out,%st,%ts2,%c0,%tl2)
+    x^f3(%out,%st,%i)
+    let %ts3 = ks"(ptr %ctx)\n  %p = inttoptr i64 %r to ptr\n  ret ptr %p\n}\n"
+    let %tl3 = ki56
+    x^f6(%out,%st,%ts3,%c0,%tl3)
+    J@tnx()
+  blk @tnx
+    let %ni = !a%i,%c1
+    J@tloop(%ni)
+  blk @sp_hdr
+    let %sh = ks"define internal i64 @__air_spawn(i64 %fid, ptr %ctx) nounwind {\nentry:\n  %th = alloca i64, align 8\n  store i64 0, ptr %th\n  switch i64 %fid, label %bad [\n"
+    let %shl = ki154
+    x^f6(%out,%st,%sh,%c0,%shl)
+    J@sloop(%c0)
+  blk @sloop %si:i
+    let %smore = L%si,%nf
+    T%smore?@schk():@send_sw()
+  blk @schk
+    let %sfo = m%si,%c6
+    let %sret = li%funcs,%sfo
+    let %sps_o = !a%sfo,%c1
+    let %sps = li%funcs,%sps_o
+    let %spl_o = !a%sfo,%c2
+    let %spl = li%funcs,%spl_o
+    let %sok_r = E%sret,%c0
+    T%sok_r?@schk2():@snx()
+  blk @schk2
+    let %sok_l = E%spl,%c1
+    T%sok_l?@schk3():@snx()
+  blk @schk3
+    let %sp0 = li%fparams,%sps
+    let %spt = A%sp0,%c15
+    let %sok_p = E%spt,%c4
+    T%sok_p?@semit():@snx()
+  blk @semit
+    let %ss1 = ks"    i64 "
+    let %ssl1 = ki8
+    x^f6(%out,%st,%ss1,%c0,%ssl1)
+    x^f3(%out,%st,%si)
+    let %ss2 = ks", label %c"
+    let %ssl2 = ki10
+    x^f6(%out,%st,%ss2,%c0,%ssl2)
+    x^f3(%out,%st,%si)
+    let %ss3 = ks"\n"
+    let %ssl3 = ki1
+    x^f6(%out,%st,%ss3,%c0,%ssl3)
+    J@snx()
+  blk @snx
+    let %sni = !a%si,%c1
+    J@sloop(%sni)
+  blk @send_sw
+    let %se = ks"  ]\n"
+    let %sel = ki4
+    x^f6(%out,%st,%se,%c0,%sel)
+    J@cloop(%c0)
+  blk @cloop %ci:i
+    let %cmore = L%ci,%nf
+    T%cmore?@cchk():@sp_end()
+  blk @cchk
+    let %cfo = m%ci,%c6
+    let %cret = li%funcs,%cfo
+    let %cps_o = !a%cfo,%c1
+    let %cps = li%funcs,%cps_o
+    let %cpl_o = !a%cfo,%c2
+    let %cpl = li%funcs,%cpl_o
+    let %cok_r = E%cret,%c0
+    T%cok_r?@cchk2():@cnx()
+  blk @cchk2
+    let %cok_l = E%cpl,%c1
+    T%cok_l?@cchk3():@cnx()
+  blk @cchk3
+    let %cp0 = li%fparams,%cps
+    let %cpt = A%cp0,%c15
+    let %cok_p = E%cpt,%c4
+    T%cok_p?@cemit():@cnx()
+  blk @cemit
+    let %cs1 = ks"c"
+    let %csl1 = ki1
+    x^f6(%out,%st,%cs1,%c0,%csl1)
+    x^f3(%out,%st,%ci)
+    let %cs2 = ks":\n  call i32 @pthread_create(ptr %th, ptr null, ptr @__air_th_f"
+    let %csl2 = ki63
+    x^f6(%out,%st,%cs2,%c0,%csl2)
+    x^f3(%out,%st,%ci)
+    let %cs3 = ks", ptr %ctx)\n  %h"
+    let %csl3 = ki16
+    x^f6(%out,%st,%cs3,%c0,%csl3)
+    x^f3(%out,%st,%ci)
+    let %cs4 = ks" = load i64, ptr %th\n  ret i64 %h"
+    let %csl4 = ki33
+    x^f6(%out,%st,%cs4,%c0,%csl4)
+    x^f3(%out,%st,%ci)
+    let %cs5 = ks"\n"
+    let %csl5 = ki1
+    x^f6(%out,%st,%cs5,%c0,%csl5)
+    J@cnx()
+  blk @cnx
+    let %cni = !a%ci,%c1
+    J@cloop(%cni)
+  blk @sp_end
+    let %sf = ks"bad:\n  ret i64 0\n}\ndefine internal i64 @__air_join(i64 %h) nounwind {\nentry:\n  %e = call i32 @pthread_join(i64 %h, ptr null)\n  %r = sext i32 %e to i64\n  ret i64 %r\n}\n\n"
+    let %sfl = ki167
+    x^f6(%out,%st,%sf,%c0,%sfl)
+    R
