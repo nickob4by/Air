@@ -146,6 +146,7 @@ priv fn clang_build(ll_path: str, out_path: str, _link_os: bool) needs { std.sys
     cmd.args.push("-ffunction-sections")
     cmd.args.push("-fdata-sections")
     cmd.args.push("-Wl,--gc-sections")
+    cmd.args.push("-fuse-ld=lld")
     cmd.args.push("-mllvm")
     cmd.args.push("-align-all-functions=6")
     cmd.args.push("-mllvm")

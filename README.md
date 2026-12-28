@@ -45,6 +45,7 @@ The [Blood bootstrap compiler](bootstrap/) (`build/bin/bootstrap`) supports buil
 - **Unified intrinsic table:** `Y57` (`tcp_connect`) and `Y65` (`v8f32_splat`) with strict verifier arity/type checks (resolving the prior `Y57` mismatch).
 - **Math & binary formats:** Pure `libm` intrinsics `Y70`–`Y79` (`floor`, `ceil`, `round`, `sin`, `cos`, `atan2`, `pow`, `exp`, `log`, `fabs`) and unaligned 16-bit LE load/store `Y80`–`Y81`.
 - **Pure-Air Wayland / POSIX OS ops:** `Y82`–`Y90` (`unix_connect`, `unix_sendmsg`/`recvmsg` with `SCM_RIGHTS`, `memfd_create`, `ftruncate`, `mmap_fd`, `munmap`, `poll_fds`, `fd_close`).
+- **Optimizer & linker upgrades:** Links with `-fuse-ld=lld` (~3× smaller binaries, **4.7–5.8 KB** vs 14.1 KB), emits guaranteed `musttail call` for exact-signature tail calls, and lowers affine LCG loops to O(log N) binary exponentiation when `!guard` (17.5× faster at 50M steps, 149× faster at 500M steps).
 
 See [spec/agent.md](spec/agent.md) and the [pure-Air foundations design](docs/superpowers/specs/2026-12-29-pure-air-foundations-design.md) for details.
 

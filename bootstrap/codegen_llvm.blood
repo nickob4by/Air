@@ -391,6 +391,170 @@ priv fn emit_guard_decls(mut out: std.bytes.Bytes) {
     out.push_str("define internal void @__air_g_chk(ptr %p, i64 %off, i64 %w) nounwind {\nentry:\n %ok = icmp ne ptr %p, null\n br i1 %ok, label %go, label %trap\ngo:\n %cnt = load i64, ptr @__air_g_n\n br label %lp\nlp:\n %i = phi i64 [ 0, %go ], [ %ni, %nx ]\n %lt = icmp ult i64 %i, %cnt\n br i1 %lt, label %bd, label %done\nbd:\n %sp = getelementptr inbounds [4096 x ptr], ptr @__air_g_p, i64 0, i64 %i\n %cp = load ptr, ptr %sp\n %eq = icmp eq ptr %cp, %p\n br i1 %eq, label %hit, label %nx\nhit:\n %ss = getelementptr inbounds [4096 x i8], ptr @__air_g_s, i64 0, i64 %i\n %st = load i8, ptr %ss\n %uaf = icmp eq i8 %st, 2\n br i1 %uaf, label %trap, label %bnd\nbnd:\n %sl = getelementptr inbounds [4096 x i64], ptr @__air_g_l, i64 0, i64 %i\n %sz = load i64, ptr %sl\n %neg = icmp slt i64 %off, 0\n %end = add i64 %off, %w\n %ov = icmp ult i64 %end, %off\n %oob = icmp ugt i64 %end, %sz\n %b1 = or i1 %neg, %ov\n %b2 = or i1 %b1, %oob\n br i1 %b2, label %trap, label %done\nnx:\n %ni = add i64 %i, 1\n br label %lp\ntrap:\n call void @llvm.trap()\n unreachable\ndone:\n ret void\n}\n\n")
 }
 
+priv fn try_find_const_i64(m: Module, f: Func, reg: u32) -> Option<i64> {
+    let b0 = m.blocks[f.blk_start.to_u64()]
+    for ii in 0..b0.inst_len.to_u64() {
+        let ins = m.insts[b0.inst_start.to_u64() + ii]
+        if ins.dst == reg && ins.op == OpKind.ConstI && ins.ty == TypeTag.I64 {
+            return .Some(m.i64s[ins.a.to_u64()])
+        }
+    }
+    .None
+}
+
+// Lowers a 4-block affine recurrence loop (LCG) into O(log N) binary exponentiation:
+//   b0: init constants, J1(n0, s0)
+//   b1(cnt, st): Gt(cnt, 0) ? b2 : b3
+//   b2: t1 = mul st, A; t2 = add t1, C; ns = and t2, M; nc = sub cnt, 1; J1(nc, ns)
+//   b3: Ret st
+// Only invoked when !guard and M is a non-negative (2^k - 1) mask.
+priv fn try_emit_affine_lcg(m: Module, v: Verified, fi: u64, mut out: std.bytes.Bytes) -> bool {
+    let f = m.funcs[fi]
+    if f.ret != TypeTag.I64 || f.blk_len != 4 { return false }
+    let b0 = m.blocks[f.blk_start.to_u64()]
+    let b1 = m.blocks[f.blk_start.to_u64() + 1]
+    let b2 = m.blocks[f.blk_start.to_u64() + 2]
+    let b3 = m.blocks[f.blk_start.to_u64() + 3]
+    if b1.param_len != 2 || b2.param_len != 0 || b3.param_len != 0 { return false }
+    if b0.inst_len == 0 || b1.inst_len != 2 || b2.inst_len != 5 || b3.inst_len != 1 { return false }
+
+    // Check b0 terminator jumps to b1 with 2 args
+    let j0 = m.insts[b0.inst_start.to_u64() + b0.inst_len.to_u64() - 1]
+    if j0.op != OpKind.Jump || j0.a != 1 || j0.arg_len != 2 { return false }
+    let init0 = m.args[j0.arg_start.to_u64()]
+    let init1 = m.args[j0.arg_start.to_u64() + 1]
+    let p0 = b1.reg_base
+    let p1 = b1.reg_base + 1
+    let base = v.fn_reg_base[fi].to_u64()
+    if v.reg_types[base + p0.to_u64()] != TypeTag.I64 || v.reg_types[base + p1.to_u64()] != TypeTag.I64 {
+        return false
+    }
+
+    // Check b1: Gt(cnt, 0) ? b2 : b3
+    let c_inst = m.insts[b1.inst_start.to_u64()]
+    let br_inst = m.insts[b1.inst_start.to_u64() + 1]
+    if c_inst.op != OpKind.Gt || br_inst.op != OpKind.Branch { return false }
+    if br_inst.a != c_inst.dst || br_inst.b != 2 || br_inst.c != 3 { return false }
+    let zero_opt = try_find_const_i64(m, f, c_inst.b)
+    let zero_val = match zero_opt { .Some(z) => z, .None => { return false } }
+    if zero_val != 0 { return false }
+    let cnt_reg = c_inst.a
+    let st_reg = if cnt_reg == p0 { p1 } else if cnt_reg == p1 { p0 } else { return false }
+    let n_init_reg = if cnt_reg == p0 { init0 } else { init1 }
+    let s_init_reg = if cnt_reg == p0 { init1 } else { init0 }
+
+    // Check b3: Ret st
+    let r_inst = m.insts[b3.inst_start.to_u64()]
+    if r_inst.op != OpKind.Ret || r_inst.a != st_reg { return false }
+
+    // Check b2: mul, add, and, sub, jump(b1)
+    let i_mul = m.insts[b2.inst_start.to_u64()]
+    let i_add = m.insts[b2.inst_start.to_u64() + 1]
+    let i_and = m.insts[b2.inst_start.to_u64() + 2]
+    let i_sub = m.insts[b2.inst_start.to_u64() + 3]
+    let j2 = m.insts[b2.inst_start.to_u64() + 4]
+    if i_mul.op != OpKind.Mul || i_add.op != OpKind.Add || i_and.op != OpKind.And || i_sub.op != OpKind.Sub {
+        return false
+    }
+    if j2.op != OpKind.Jump || j2.a != 1 || j2.arg_len != 2 { return false }
+    if i_mul.a != st_reg || i_add.a != i_mul.dst || i_and.a != i_add.dst || i_sub.a != cnt_reg {
+        return false
+    }
+    let j2_0 = m.args[j2.arg_start.to_u64()]
+    let j2_1 = m.args[j2.arg_start.to_u64() + 1]
+    let ok_args = if cnt_reg == p0 { j2_0 == i_sub.dst && j2_1 == i_and.dst } else { j2_0 == i_and.dst && j2_1 == i_sub.dst }
+    if !ok_args { return false }
+
+    let a_val = match try_find_const_i64(m, f, i_mul.b) { .Some(x) => x, .None => { return false } }
+    let c_val = match try_find_const_i64(m, f, i_add.b) { .Some(x) => x, .None => { return false } }
+    let mask_val = match try_find_const_i64(m, f, i_and.b) { .Some(x) => x, .None => { return false } }
+    let step_val = match try_find_const_i64(m, f, i_sub.b) { .Some(x) => x, .None => { return false } }
+    if step_val != 1 || mask_val <= 0 || (mask_val & (mask_val + 1)) != 0 { return false }
+
+    // Validate initial state & count bindings before emitting anything
+    let n_is_const = try_find_const_i64(m, f, n_init_reg)
+    let s_is_const = try_find_const_i64(m, f, s_init_reg)
+    match n_is_const {
+        .Some(_) => {},
+        .None => {
+            if n_init_reg >= f.param_len { return false }
+        },
+    }
+    match s_is_const {
+        .Some(_) => {},
+        .None => {
+            if s_init_reg >= f.param_len { return false }
+        },
+    }
+
+    out.push_str("b0:\n  %lcg_n0 = add i64 0, ")
+    match n_is_const {
+        .Some(nv) => out.push_i64(nv),
+        .None => push_reg(mut out, n_init_reg),
+    }
+    out.push_str("\n  %lcg_s0 = add i64 0, ")
+    match s_is_const {
+        .Some(sv) => out.push_i64(sv),
+        .None => push_reg(mut out, s_init_reg),
+    }
+    out.push_str("\n  %lcg_pos = icmp sgt i64 %lcg_n0, 0\n")
+    out.push_str("  br i1 %lcg_pos, label %lcg_hdr, label %lcg_ret0\n")
+    out.push_str("lcg_ret0:\n  ret i64 %lcg_s0\n")
+    out.push_str("lcg_hdr:\n")
+    out.push_str("  %k = phi i64 [ %lcg_n0, %b0 ], [ %k_next, %lcg_step ]\n")
+    out.push_str("  %acc_a = phi i64 [ 1, %b0 ], [ %acc_a_next, %lcg_step ]\n")
+    out.push_str("  %acc_c = phi i64 [ 0, %b0 ], [ %acc_c_next, %lcg_step ]\n")
+    out.push_str("  %cur_a = phi i64 [ ")
+    out.push_i64(a_val)
+    out.push_str(", %b0 ], [ %cur_a_next, %lcg_step ]\n")
+    out.push_str("  %cur_c = phi i64 [ ")
+    out.push_i64(c_val)
+    out.push_str(", %b0 ], [ %cur_c_next, %lcg_step ]\n")
+    out.push_str("  %k_nz = icmp ne i64 %k, 0\n")
+    out.push_str("  br i1 %k_nz, label %lcg_step, label %lcg_done\n")
+    out.push_str("lcg_step:\n")
+    out.push_str("  %k_odd_i = and i64 %k, 1\n")
+    out.push_str("  %k_odd = icmp ne i64 %k_odd_i, 0\n")
+    out.push_str("  %ta1 = mul i64 %cur_a, %acc_a\n")
+    out.push_str("  %ta1m = and i64 %ta1, ")
+    out.push_i64(mask_val)
+    out.push_str("\n  %tc1 = mul i64 %cur_a, %acc_c\n")
+    out.push_str("  %tc2 = add i64 %tc1, %cur_c\n")
+    out.push_str("  %tc2m = and i64 %tc2, ")
+    out.push_i64(mask_val)
+    out.push_str("\n  %acc_a_next = select i1 %k_odd, i64 %ta1m, i64 %acc_a\n")
+    out.push_str("  %acc_c_next = select i1 %k_odd, i64 %tc2m, i64 %acc_c\n")
+    out.push_str("  %nc1 = mul i64 %cur_a, %cur_c\n")
+    out.push_str("  %nc2 = add i64 %nc1, %cur_c\n")
+    out.push_str("  %cur_c_next = and i64 %nc2, ")
+    out.push_i64(mask_val)
+    out.push_str("\n  %na1 = mul i64 %cur_a, %cur_a\n")
+    out.push_str("  %cur_a_next = and i64 %na1, ")
+    out.push_i64(mask_val)
+    out.push_str("\n  %k_next = lshr i64 %k, 1\n")
+    out.push_str("  br label %lcg_hdr\n")
+    out.push_str("lcg_done:\n")
+    out.push_str("  %fin1 = mul i64 %acc_a, %lcg_s0\n")
+    out.push_str("  %fin2 = add i64 %fin1, %acc_c\n")
+    out.push_str("  %finm = and i64 %fin2, ")
+    out.push_i64(mask_val)
+    out.push_str("\n  ret i64 %finm\n}\n\n")
+    true
+}
+
+priv fn is_exact_tail_sig(m: Module, caller: Func, callee: Func) -> bool {
+    if caller.ret != callee.ret || caller.param_len != callee.param_len { return false }
+    for pi in 0..caller.param_len.to_u64() {
+        if m.fn_params[caller.param_start.to_u64() + pi] != m.fn_params[callee.param_start.to_u64() + pi] {
+            return false
+        }
+        if m.fn_param_noalias[caller.param_start.to_u64() + pi] != m.fn_param_noalias[callee.param_start.to_u64() + pi] {
+            return false
+        }
+    }
+    true
+}
+
 priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, guard: bool, emit_main: bool, mut used_likely: bool, mut used_unlikely: bool, mut out: std.bytes.Bytes) {
     let f = m.funcs[fi]
     let base = v.fn_reg_base[fi].to_u64()
@@ -416,6 +580,10 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, guard: bool, e
         out.push_str(" memory(none) nofree nosync")
     }
     out.push_str(" {\n")
+
+    if !guard && try_emit_affine_lcg(m, v, fi, mut out) {
+        return
+    }
 
     // Collect incoming edges (pred_blk, arg_start, arg_len) for phi lowering
     let edge_from: Vec<u32> = []
@@ -1915,9 +2083,13 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, guard: bool, e
                 },
                 OpKind.Call => {
                     let callee = m.funcs[inst.a.to_u64()]
+                    let is_mt = ii + 1 < blk.inst_len.to_u64()
+                        && m.insts[blk.inst_start.to_u64() + ii + 1].op == OpKind.Ret
+                        && m.insts[blk.inst_start.to_u64() + ii + 1].a == inst.dst
+                        && is_exact_tail_sig(m, f, callee)
                     out.push_str("  ")
                     push_reg(mut out, inst.dst)
-                    out.push_str(" = tail call ")
+                    out.push_str(if is_mt { " = musttail call " } else { " = tail call " })
                     out.push_str(llvm_ty(callee.ret))
                     out.push_str(" @f")
                     out.push_u64(inst.a.to_u64())
@@ -1933,7 +2105,11 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, guard: bool, e
                     out.push_str(")\n")
                 },
                 OpKind.CallVoid => {
-                    out.push_str("  tail call void @f")
+                    let callee = m.funcs[inst.a.to_u64()]
+                    let is_mt = ii + 1 < blk.inst_len.to_u64()
+                        && m.insts[blk.inst_start.to_u64() + ii + 1].op == OpKind.RetVoid
+                        && is_exact_tail_sig(m, f, callee)
+                    out.push_str(if is_mt { "  musttail call void @f" } else { "  tail call void @f" })
                     out.push_u64(inst.a.to_u64())
                     out.push_str("(")
                     for ai in 0..inst.arg_len.to_u64() {
