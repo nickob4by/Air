@@ -1,0 +1,500 @@
+# Pure-Air RFC 1951 DEFLATE/INFLATE decompressor (lib/inflate.airs)
+# Supports BTYPE=0 (stored), BTYPE=1 (fixed Huffman), BTYPE=2 (dynamic Huffman).
+# BitReader layout (i64[3]): [0]=byte_pos, [1]=bit_buf, [2]=bit_count
+# Huffman table layout: counts:i64[16] (1..15 used), syms:i64[320]
+
+fn ^br_bits ipipi
+  blk @entry %src:p %slen:i %br:p %nbits:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c8 = ki8
+    let %c255 = ki255
+    let %pos0 = li%br,%c0
+    let %buf0 = li%br,%c1
+    let %cnt0 = li%br,%c2
+    J@fill(%pos0,%buf0,%cnt0)
+  blk @fill %pos:i %buf:i %cnt:i
+    let %need = L%cnt,%nbits
+    let %avail = L%pos,%slen
+    let %more = A%need,%avail
+    T+%more?@pull():@take()
+  blk @pull
+    let %b = g%src,%pos
+    let %sh = S%b,%cnt
+    let %nbuf = O%buf,%sh
+    let %npos = !a%pos,%c1
+    let %ncnt = !a%cnt,%c8
+    J@fill(%npos,%nbuf,%ncnt)
+  blk @take
+    let %mask1 = S%c1,%nbits
+    let %mask = !s%mask1,%c1
+    let %val = A%buf,%mask
+    let %rbuf = H%buf,%nbits
+    let %rcnt = !s%cnt,%nbits
+    let %zero = L%rcnt,%c0
+    let %fcnt = Q%zero,%c0,%rcnt
+    w%br,%c0,%pos
+    w%br,%c1,%rbuf
+    w%br,%c2,%fcnt
+    R%val
+
+fn ^br_align vp
+  blk @entry %br:p
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c7 = ki7
+    let %buf = li%br,%c1
+    let %cnt = li%br,%c2
+    let %drop = A%cnt,%c7
+    let %nbuf = H%buf,%drop
+    let %ncnt = !s%cnt,%drop
+    w%br,%c1,%nbuf
+    w%br,%c2,%ncnt
+    R
+
+fn ^huff_build vpppi
+  blk @entry %lens:p %counts:p %syms:p %num:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c8 = ki8
+    let %c16 = ki16
+    let %c128 = ki128
+    let %_zc = Y14(%counts,%c0,%c128)
+    J@cnt_loop(%c0)
+  blk @cnt_loop %i:i
+    let %ok = L%i,%num
+    T+%ok?@cnt_step():@off_init()
+  blk @cnt_step
+    let %ln = li%lens,%i
+    let %old = li%counts,%ln
+    let %nw = !a%old,%c1
+    w%counts,%ln,%nw
+    let %ni = !a%i,%c1
+    J@cnt_loop(%ni)
+  blk @off_init
+    let %offs = Y11(%c128)
+    J@off_loop(%c1,%c0)
+  blk @off_loop %b:i %sum:i
+    let %ok = L%b,%c16
+    T+%ok?@off_step():@fill_init()
+  blk @off_step
+    w%offs,%b,%sum
+    let %cv = li%counts,%b
+    let %nsum = !a%sum,%cv
+    let %nb = !a%b,%c1
+    J@off_loop(%nb,%nsum)
+  blk @fill_init
+    J@fill_loop(%c0)
+  blk @fill_loop %s:i
+    let %ok = L%s,%num
+    T+%ok?@fill_step():@done()
+  blk @fill_step
+    let %sl = li%lens,%s
+    let %nz = G%sl,%c0
+    T+%nz?@fill_put():@fill_nxt()
+  blk @fill_put
+    let %op = li%offs,%sl
+    w%syms,%op,%s
+    let %nop = !a%op,%c1
+    w%offs,%sl,%nop
+    J@fill_nxt()
+  blk @fill_nxt
+    let %ns = !a%s,%c1
+    J@fill_loop(%ns)
+  blk @done
+    let %_fo = Y8(%offs)
+    R
+
+fn ^huff_decode ipippp
+  blk @entry %src:p %slen:i %br:p %counts:p %syms:p
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c16 = ki16
+    J@loop(%c1,%c0,%c0,%c0)
+  blk @loop %len:i %code:i %first:i %idx:i
+    let %ok = L%len,%c16
+    T+%ok?@step():@fail()
+  blk @step
+    let %bit = c^br_bits(%src,%slen,%br,%c1)
+    let %sh = S%code,%c1
+    let %nc = O%sh,%bit
+    let %cnt = li%counts,%len
+    let %diff = !s%nc,%first
+    let %hit = L%diff,%cnt
+    T+%hit?@found():@next()
+  blk @found
+    let %si = !a%idx,%diff
+    let %sym = li%syms,%si
+    R%sym
+  blk @next
+    let %nidx = !a%idx,%cnt
+    let %nf0 = !a%first,%cnt
+    let %nf = S%nf0,%c1
+    let %nlen = !a%len,%c1
+    J@loop(%nlen,%nc,%nf,%nidx)
+  blk @fail
+    let %neg = ki-1
+    R%neg
+
+fn ^tbl_init_len vp
+  blk @entry %t:p
+    let %c0 = ki0
+    let %c8 = ki8
+    let %s = ks"003004005006007008009010011013015017019023027031035043051059067083099115131163195227258"
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %c10 = ki10
+    let %c29 = ki29
+    let %c48 = ki48
+    J@loop(%c0)
+  blk @loop %i:i
+    let %ok = L%i,%c29
+    T+%ok?@step():@done()
+  blk @step
+    let %o0 = !m%i,%c3
+    let %o1 = !a%o0,%c1
+    let %o2 = !a%o0,%c2
+    let %d0 = g%s,%o0
+    let %d1 = g%s,%o1
+    let %d2 = g%s,%o2
+    let %v0 = !s%d0,%c48
+    let %v1 = !s%d1,%c48
+    let %v2 = !s%d2,%c48
+    let %t0 = !m%v0,%c10
+    let %t1 = !a%t0,%v1
+    let %t2 = !m%t1,%c10
+    let %val = !a%t2,%v2
+    w%t,%i,%val
+    let %ni = !a%i,%c1
+    J@loop(%ni)
+  blk @done
+    R
+
+fn ^tbl_init_lext vp
+  blk @entry %t:p
+    let %s = ks"00000000111122223333444455550"
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c29 = ki29
+    let %c48 = ki48
+    J@loop(%c0)
+  blk @loop %i:i
+    let %ok = L%i,%c29
+    T+%ok?@step():@done()
+  blk @step
+    let %b = g%s,%i
+    let %v = !s%b,%c48
+    w%t,%i,%v
+    let %ni = !a%i,%c1
+    J@loop(%ni)
+  blk @done
+    R
+
+fn ^tbl_init_dist vp
+  blk @entry %t:p
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c10 = ki10
+    let %c30 = ki30
+    let %c48 = ki48
+    let %s = ks"000010000200003000040000500007000090001300017000250003300049000650009700129001930025700385005130076901025015370204903073040970614508193122891638524577"
+    J@loop(%c0)
+  blk @loop %i:i
+    let %ok = L%i,%c30
+    T+%ok?@step():@done()
+  blk @step
+    let %o = !m%i,%c5
+    let %o1 = !a%o,%c1
+    let %o2 = !a%o,%c2
+    let %o3 = !a%o,%c3
+    let %o4 = !a%o,%c4
+    let %v0 = g%s,%o
+    let %v1 = g%s,%o1
+    let %v2 = g%s,%o2
+    let %v3 = g%s,%o3
+    let %v4 = g%s,%o4
+    let %n0 = !s%v0,%c48
+    let %n1 = !s%v1,%c48
+    let %n2 = !s%v2,%c48
+    let %n3 = !s%v3,%c48
+    let %n4 = !s%v4,%c48
+    let %a1 = !m%n0,%c10
+    let %a2 = !a%a1,%n1
+    let %a3 = !m%a2,%c10
+    let %a4 = !a%a3,%n2
+    let %a5 = !m%a4,%c10
+    let %a6 = !a%a5,%n3
+    let %a7 = !m%a6,%c10
+    let %val = !a%a7,%n4
+    w%t,%i,%val
+    let %ni = !a%i,%c1
+    J@loop(%ni)
+  blk @done
+    R
+
+fn ^tbl_init_dext vp
+  blk @entry %t:p
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c30 = ki30
+    J@loop(%c0)
+  blk @loop %i:i
+    let %ok = L%i,%c30
+    T+%ok?@step():@done()
+  blk @step
+    let %gt3 = G%i,%c3
+    let %sub = !s%i,%c2
+    let %half = H%sub,%c1
+    let %val = Q%gt3,%half,%c0
+    w%t,%i,%val
+    let %ni = !a%i,%c1
+    J@loop(%ni)
+  blk @done
+    R
+
+fn ^inflate ipipi
+  blk @entry %src:p %slen:i %dst:p %dcap:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c7 = ki7
+    let %c8 = ki8
+    let %c9 = ki9
+    let %c16 = ki16
+    let %c17 = ki17
+    let %c18 = ki18
+    let %c19 = ki19
+    let %c24 = ki24
+    let %c32 = ki32
+    let %c128 = ki128
+    let %c144 = ki144
+    let %c256 = ki256
+    let %c257 = ki257
+    let %c280 = ki280
+    let %c288 = ki288
+    let %c2560 = ki2560
+    let %c4096 = ki4096
+
+    let %br = Y11(%c24)
+    let %lb = Y11(%c256)
+    let %le = Y11(%c256)
+    let %db = Y11(%c256)
+    let %de = Y11(%c256)
+    x^tbl_init_len(%lb)
+    x^tbl_init_lext(%le)
+    x^tbl_init_dist(%db)
+    x^tbl_init_dext(%de)
+
+    let %lit_c = Y11(%c128)
+    let %lit_s = Y11(%c2560)
+    let %dst_c = Y11(%c128)
+    let %dst_s = Y11(%c2560)
+    let %cl_c = Y11(%c128)
+    let %cl_s = Y11(%c256)
+    let %cl_l = Y11(%c256)
+    let %lens = Y11(%c4096)
+    let %cl_ord = ks"16171800080709061005110412031302140115"
+    J@blk_loop(%c0,%c0)
+
+  blk @blk_loop %out_pos:i %bfinal:i
+    let %done = E%bfinal,%c1
+    T-%done?@finish():@blk_hdr()
+
+  blk @blk_hdr
+    let %bf = c^br_bits(%src,%slen,%br,%c1)
+    let %bt = c^br_bits(%src,%slen,%br,%c2)
+    let %is_b0 = E%bt,%c0
+    T-%is_b0?@do_stored():@chk_b1()
+
+  blk @do_stored
+    x^br_align(%br)
+    let %lo = c^br_bits(%src,%slen,%br,%c8)
+    let %hi = c^br_bits(%src,%slen,%br,%c8)
+    let %hsh = S%hi,%c8
+    let %blen = O%lo,%hsh
+    let %_nl = c^br_bits(%src,%slen,%br,%c16)
+    let %bpos = li%br,%c0
+    let %sptr = z%src,%bpos
+    let %dptr = z%dst,%out_pos
+    let %_cp = Y13(%dptr,%sptr,%blen)
+    let %nbpos = !a%bpos,%blen
+    w%br,%c0,%nbpos
+    let %nout = !a%out_pos,%blen
+    J@blk_loop(%nout,%bf)
+
+  blk @chk_b1
+    let %is_b1 = E%bt,%c1
+    T+%is_b1?@do_fixed():@do_dynamic()
+
+  blk @do_fixed
+    J@fx_lit(%c0)
+  blk @fx_lit %fi:i
+    let %fok = L%fi,%c288
+    T+%fok?@fx_set():@fx_dst(%c0)
+  blk @fx_set
+    let %lt144 = L%fi,%c144
+    let %lt256 = L%fi,%c256
+    let %lt280 = L%fi,%c280
+    let %w1 = Q%lt280,%c7,%c8
+    let %w2 = Q%lt256,%c9,%w1
+    let %w = Q%lt144,%c8,%w2
+    w%lens,%fi,%w
+    let %nfi = !a%fi,%c1
+    J@fx_lit(%nfi)
+  blk @fx_dst %di:i
+    let %dok = L%di,%c32
+    T+%dok?@fx_dset():@fx_build()
+  blk @fx_dset
+    let %didx = !a%c288,%di
+    w%lens,%didx,%c5
+    let %ndi = !a%di,%c1
+    J@fx_dst(%ndi)
+  blk @fx_build
+    let %off288 = ki2304
+    let %dptr2 = z%lens,%off288
+    x^huff_build(%lens,%lit_c,%lit_s,%c288)
+    x^huff_build(%dptr2,%dst_c,%dst_s,%c32)
+    J@lz_loop(%out_pos)
+
+  blk @do_dynamic
+    let %hlit0 = c^br_bits(%src,%slen,%br,%c5)
+    let %hdist0 = c^br_bits(%src,%slen,%br,%c5)
+    let %hclen0 = c^br_bits(%src,%slen,%br,%c4)
+    let %hlit = !a%hlit0,%c257
+    let %hdist = !a%hdist0,%c1
+    let %hclen = !a%hclen0,%c4
+    let %_zcl = Y14(%cl_l,%c0,%c256)
+    J@cl_loop(%c0)
+
+  blk @cl_loop %ci:i
+    let %cok = L%ci,%hclen
+    T+%cok?@cl_step():@cl_done()
+  blk @cl_step
+    let %v = c^br_bits(%src,%slen,%br,%c3)
+    let %co0 = !m%ci,%c2
+    let %co1 = !a%co0,%c1
+    let %d0 = g%cl_ord,%co0
+    let %d1 = g%cl_ord,%co1
+    let %c48 = ki48
+    let %c10 = ki10
+    let %n0 = !s%d0,%c48
+    let %n1 = !s%d1,%c48
+    let %t1 = !m%n0,%c10
+    let %oidx = !a%t1,%n1
+    w%cl_l,%oidx,%v
+    let %nci = !a%ci,%c1
+    J@cl_loop(%nci)
+  blk @cl_done
+    x^huff_build(%cl_l,%cl_c,%cl_s,%c19)
+    let %ntot = !a%hlit,%hdist
+    J@rd_loop(%c0)
+
+  blk @rd_loop %ri:i
+    let %rok = L%ri,%ntot
+    T+%rok?@rd_sym():@rd_done()
+  blk @rd_sym
+    let %csym = c^huff_decode(%src,%slen,%br,%cl_c,%cl_s)
+    let %is_lit = L%csym,%c16
+    T+%is_lit?@rd_lit():@rd_chk16()
+  blk @rd_lit
+    w%lens,%ri,%csym
+    let %nri = !a%ri,%c1
+    J@rd_loop(%nri)
+  blk @rd_chk16
+    let %is16 = E%csym,%c16
+    T-%is16?@rd_16():@rd_chk17()
+  blk @rd_16
+    let %e16 = c^br_bits(%src,%slen,%br,%c2)
+    let %rep16 = !a%e16,%c3
+    let %pi = !s%ri,%c1
+    let %pv = li%lens,%pi
+    J@rep_fill(%ri,%rep16,%pv)
+  blk @rd_chk17
+    let %is17 = E%csym,%c17
+    T-%is17?@rd_17():@rd_18()
+  blk @rd_17
+    let %e17 = c^br_bits(%src,%slen,%br,%c3)
+    let %rep17 = !a%e17,%c3
+    J@rep_fill(%ri,%rep17,%c0)
+  blk @rd_18
+    let %e18 = c^br_bits(%src,%slen,%br,%c7)
+    let %c11 = ki11
+    let %rep18 = !a%e18,%c11
+    J@rep_fill(%ri,%rep18,%c0)
+  blk @rep_fill %rfi:i %rem:i %rval:i
+    let %rm = G%rem,%c0
+    T+%rm?@rep_step():@rd_loop(%rfi)
+  blk @rep_step
+    w%lens,%rfi,%rval
+    let %nrfi = !a%rfi,%c1
+    let %nrem = !s%rem,%c1
+    J@rep_fill(%nrfi,%nrem,%rval)
+  blk @rd_done
+    let %d_boff = !m%hlit,%c8
+    let %d_lptr = z%lens,%d_boff
+    x^huff_build(%lens,%lit_c,%lit_s,%hlit)
+    x^huff_build(%d_lptr,%dst_c,%dst_s,%hdist)
+    J@lz_loop(%out_pos)
+
+  blk @lz_loop %op:i
+    let %sym = c^huff_decode(%src,%slen,%br,%lit_c,%lit_s)
+    let %is_lit2 = L%sym,%c256
+    T+%is_lit2?@lz_lit():@lz_chk_eob()
+  blk @lz_lit
+    p%dst,%op,%sym
+    let %nop = !a%op,%c1
+    J@lz_loop(%nop)
+  blk @lz_chk_eob
+    let %is_eob = E%sym,%c256
+    T-%is_eob?@blk_loop(%op,%bf):@lz_match()
+  blk @lz_match
+    let %li = !s%sym,%c257
+    let %lbase = li%lb,%li
+    let %lext = li%le,%li
+    let %lx = c^br_bits(%src,%slen,%br,%lext)
+    let %mlen = !a%lbase,%lx
+    let %dsym = c^huff_decode(%src,%slen,%br,%dst_c,%dst_s)
+    let %dbase = li%db,%dsym
+    let %dext = li%de,%dsym
+    let %dx = c^br_bits(%src,%slen,%br,%dext)
+    let %mdist = !a%dbase,%dx
+    J@lz_copy(%op,%mlen,%mdist)
+  blk @lz_copy %cp:i %crem:i %cdist:i
+    let %cok2 = G%crem,%c0
+    T+%cok2?@lz_cstep():@lz_loop(%cp)
+  blk @lz_cstep
+    let %src_i = !s%cp,%cdist
+    let %cb = g%dst,%src_i
+    p%dst,%cp,%cb
+    let %ncp = !a%cp,%c1
+    let %ncrem = !s%crem,%c1
+    J@lz_copy(%ncp,%ncrem,%cdist)
+
+  blk @finish
+    let %_f1 = Y8(%br)
+    let %_f2 = Y8(%lb)
+    let %_f3 = Y8(%le)
+    let %_f4 = Y8(%db)
+    let %_f5 = Y8(%de)
+    let %_f6 = Y8(%lit_c)
+    let %_f7 = Y8(%lit_s)
+    let %_f8 = Y8(%dst_c)
+    let %_f9 = Y8(%dst_s)
+    let %_f10 = Y8(%cl_c)
+    let %_f11 = Y8(%cl_s)
+    let %_f12 = Y8(%cl_l)
+    let %_f13 = Y8(%lens)
+    R%out_pos

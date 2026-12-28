@@ -278,7 +278,7 @@ fn ^read_docx ip
   blk @err
     R%c1
   blk @load
-    let %cap = ki262144
+    let %cap = ki2097152
     let %buf = Y11(%cap)
     let %n = Y2(%buf,%cap,%fp)
     let %_cl = Y4(%fp)
@@ -296,6 +296,9 @@ fn ^read_docx ip
     let %is_lfh = E%sigi,%lfh_sig
     T+%is_lfh?@entry_hdr():@done()
   blk @entry_hdr
+    let %m_o = !a%off,%c8
+    let %mth = Y80(%buf,%m_o)
+    let %mthi = Ci%mth
     let %cs_o = !a%off,%c18
     let %csz = Y25(%buf,%cs_o)
     let %cszi = Ci%csz
@@ -315,15 +318,26 @@ fn ^read_docx ip
   blk @chk_name
     let %m = c^mem_eq(%nm_p,%target,%tlen)
     let %is_m = E%m,%c1
-    T+%is_m?@xml_scan(%d_o):@skip()
+    T+%is_m?@found_entry():@skip()
   blk @skip
     J@scan(%next)
-  blk @xml_scan %p:i
-    let %endx = !a%d_o,%cszi
+  blk @found_entry
+    let %is_def = E%mthi,%c8
+    T+%is_def?@do_inflate():@use_store()
+  blk @do_inflate
+    let %src_p = z%buf,%d_o
+    let %xcap = ki1048576
+    let %xbuf = Y11(%xcap)
+    let %xlen = c^inflate(%src_p,%cszi,%xbuf,%xcap)
+    J@xml_scan(%xbuf,%c0,%xlen)
+  blk @use_store
+    let %sptr = z%buf,%d_o
+    J@xml_scan(%sptr,%c0,%cszi)
+  blk @xml_scan %xptr:p %p:i %endx:i
     let %xlt = L%p,%endx
     T+%xlt?@xml_chk():@done()
   blk @xml_chk
-    let %ch = g%buf,%p
+    let %ch = g%xptr,%p
     let %is_lt = E%ch,%c60
     T-%is_lt?@chk_wt():@xml_nxt()
   blk @chk_wt
@@ -332,37 +346,50 @@ fn ^read_docx ip
     let %p3 = !a%p,%c3
     let %p4 = !a%p,%c4
     let %p5 = !a%p,%c5
-    let %b1 = g%buf,%p1
-    let %b2 = g%buf,%p2
-    let %b3 = g%buf,%p3
-    let %b4 = g%buf,%p4
+    let %b1 = g%xptr,%p1
+    let %b2 = g%xptr,%p2
+    let %b3 = g%xptr,%p3
+    let %b4 = g%xptr,%p4
     let %is_w = E%b1,%c119
     let %is_col = E%b2,%c58
     let %is_t = E%b3,%c116
     let %is_gt = E%b4,%c62
+    let %c32 = ki32
+    let %is_sp = E%b4,%c32
+    let %is_end = O%is_gt,%is_sp
     let %a1 = A%is_w,%is_col
-    let %a2 = A%is_t,%is_gt
+    let %a2 = A%is_t,%is_end
     let %is_tag = A%a1,%a2
-    T+%is_tag?@emit_t(%p5):@xml_nxt()
+    T+%is_tag?@skip_attr(%p4):@xml_nxt()
+  blk @skip_attr %sp:i
+    let %slt = L%sp,%endx
+    T+%slt?@skip_chk():@done()
+  blk @skip_chk
+    let %sc = g%xptr,%sp
+    let %sgt = E%sc,%c62
+    let %nsp = !a%sp,%c1
+    T-%sgt?@emit_t(%nsp):@skip_attr(%nsp)
   blk @emit_t %tp:i
     let %tlt = L%tp,%endx
     T+%tlt?@emit_ch():@done()
   blk @emit_ch
-    let %tc = g%buf,%tp
+    let %tc = g%xptr,%tp
     let %is_close = E%tc,%c60
     T-%is_close?@after_t(%tp):@emit_one()
   blk @emit_one
-    let %cp = z%buf,%tp
+    let %cp = z%xptr,%tp
     let %_o = Y9(%cp,%c1)
     let %ntp = !a%tp,%c1
     J@emit_t(%ntp)
   blk @after_t %ap:i
-    J@xml_scan(%ap)
+    J@xml_scan(%xptr,%ap,%endx)
   blk @xml_nxt
     let %np = !a%p,%c1
-    J@xml_scan(%np)
+    J@xml_scan(%xptr,%np,%endx)
   blk @done
     let %nl = ks"\n"
     let %_nl = Y9(%nl,%c1)
     let %_fb = Y8(%buf)
     R%c0
+
+include "../../lib/inflate.airs"
