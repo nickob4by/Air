@@ -1,0 +1,873 @@
+namespace air
+
+// Phase 7: Standalone x86-64 + Windows PE32+ (.exe) backend.
+// Emits runnable native executables directly with ZERO Clang / linker / CRT dependency.
+
+priv fn align_up(v: u64, a: u64) -> u64 {
+    ((v + a - 1) / a) * a
+}
+
+priv fn push_zeros(mut out: std.bytes.Bytes, count: u64) {
+    for _ in 0..count {
+        out.push_byte(0)
+    }
+}
+
+priv fn patch_u32_le(mut out: Vec<u8>, off: u64, v: u32) {
+    out[off] = (v & 255).to_u8()
+    out[off + 1] = ((v >> 8) & 255).to_u8()
+    out[off + 2] = ((v >> 16) & 255).to_u8()
+    out[off + 3] = ((v >> 24) & 255).to_u8()
+}
+
+priv fn patch_i32_le(mut out: Vec<u8>, off: u64, v: i64) {
+    let u = v.to_u64()
+    out[off] = (u & 255).to_u8()
+    out[off + 1] = ((u >> 8) & 255).to_u8()
+    out[off + 2] = ((u >> 16) & 255).to_u8()
+    out[off + 3] = ((u >> 24) & 255).to_u8()
+}
+
+priv fn push_i32_le(mut out: std.bytes.Bytes, v: i64) {
+    out.push_u32_le((v.to_u64() & 4294967295).to_u32())
+}
+
+// x86-64 minimal emitter helpers (using rax, rcx, rdx, r8, r9, r10, r11 as scratch)
+priv fn emit_mov_rax_imm64(mut t: std.bytes.Bytes, v: i64) {
+    t.push_byte(72)  // REX.W
+    t.push_byte(184) // mov rax, imm64
+    t.push_u64_le(v.to_u64())
+}
+
+priv fn emit_mov_rcx_imm64(mut t: std.bytes.Bytes, v: i64) {
+    t.push_byte(72)  // REX.W
+    t.push_byte(185) // mov rcx, imm64
+    t.push_u64_le(v.to_u64())
+}
+
+priv fn emit_load_slot_rax(mut t: std.bytes.Bytes, slot: u32) {
+    let disp = 0 - ((slot.to_i64() + 1) * 8)
+    t.push_byte(72)  // REX.W
+    t.push_byte(139) // mov rax, [rbp + disp32]
+    t.push_byte(133) // mod=10 reg=0(rax) rm=5(rbp)
+    push_i32_le(mut t, disp)
+}
+
+priv fn emit_load_slot_rcx(mut t: std.bytes.Bytes, slot: u32) {
+    let disp = 0 - ((slot.to_i64() + 1) * 8)
+    t.push_byte(72)  // REX.W
+    t.push_byte(139) // mov rcx, [rbp + disp32]
+    t.push_byte(141) // mod=10 reg=1(rcx) rm=5(rbp)
+    push_i32_le(mut t, disp)
+}
+
+priv fn emit_load_slot_rdx(mut t: std.bytes.Bytes, slot: u32) {
+    let disp = 0 - ((slot.to_i64() + 1) * 8)
+    t.push_byte(72)  // REX.W
+    t.push_byte(139) // mov rdx, [rbp + disp32]
+    t.push_byte(149) // mod=10 reg=2(rdx) rm=5(rbp)
+    push_i32_le(mut t, disp)
+}
+
+priv fn emit_store_slot_rax(mut t: std.bytes.Bytes, slot: u32) {
+    let disp = 0 - ((slot.to_i64() + 1) * 8)
+    t.push_byte(72)  // REX.W
+    t.push_byte(137) // mov [rbp + disp32], rax
+    t.push_byte(133) // mod=10 reg=0(rax) rm=5(rbp)
+    push_i32_le(mut t, disp)
+}
+
+priv fn emit_store_slot_rcx(mut t: std.bytes.Bytes, slot: u32) {
+    let disp = 0 - ((slot.to_i64() + 1) * 8)
+    t.push_byte(72)  // REX.W
+    t.push_byte(137) // mov [rbp + disp32], rcx
+    t.push_byte(141) // mod=10 reg=1(rcx) rm=5(rbp)
+    push_i32_le(mut t, disp)
+}
+
+priv fn emit_lea_rip(mut t: std.bytes.Bytes, target_rva: u64, text_rva: u64, mut patches_off: Vec<u64>, mut patches_rva: Vec<u64>) {
+    // 48 8D 05 disp32   (lea rax, [rip + disp32])
+    t.push_byte(72)
+    t.push_byte(141)
+    t.push_byte(5)
+    patches_off.push(t.len())
+    patches_rva.push(target_rva)
+    t.push_u32_le(0)
+    let _ = text_rva
+}
+
+priv fn emit_call_iat(mut t: std.bytes.Bytes, iat_slot_rva: u64, mut patches_off: Vec<u64>, mut patches_rva: Vec<u64>) {
+    // FF 15 disp32  (call qword ptr [rip + disp32])
+    t.push_byte(255)
+    t.push_byte(21)
+    patches_off.push(t.len())
+    patches_rva.push(iat_slot_rva)
+    t.push_u32_le(0)
+}
+
+priv fn emit_jmp_rel32(mut t: std.bytes.Bytes) -> u64 {
+    t.push_byte(233) // E9 rel32
+    let off = t.len()
+    t.push_u32_le(0)
+    off
+}
+
+priv fn emit_call_rel32(mut t: std.bytes.Bytes) -> u64 {
+    t.push_byte(232) // E8 rel32
+    let off = t.len()
+    t.push_u32_le(0)
+    off
+}
+
+priv fn emit_setcc_rax(mut t: std.bytes.Bytes, cc: u8) {
+    // 0F cc C0 (setcc al); 48 0F B6 C0 (movzx rax, al)
+    t.push_byte(15)
+    t.push_byte(cc)
+    t.push_byte(192)
+    t.push_byte(72)
+    t.push_byte(15)
+    t.push_byte(182)
+    t.push_byte(192)
+}
+
+priv fn emit_parallel_copy(mut t: std.bytes.Bytes, m: Module, f: Func, target_blk: u32, arg_start: u32, arg_len: u32) {
+    if arg_len == 0 { return }
+    let tb = m.blocks[f.blk_start.to_u64() + target_blk.to_u64()]
+    // Stage into scratch slots [f.reg_count + i] so swapped loop args never clobber!
+    for i in 0..arg_len.to_u64() {
+        let src = m.args[arg_start.to_u64() + i]
+        emit_load_slot_rax(mut t, src)
+        emit_store_slot_rax(mut t, f.reg_count + i.to_u32())
+    }
+    for i in 0..arg_len.to_u64() {
+        let dst = tb.reg_base + i.to_u32()
+        emit_load_slot_rax(mut t, f.reg_count + i.to_u32())
+        emit_store_slot_rax(mut t, dst)
+    }
+}
+
+priv fn has_cli_ops(m: Module) -> bool {
+    for ii in 0..m.insts.len() {
+        let inst = m.insts[ii]
+        if inst.op == OpKind.Intrinsic && (inst.a == 6 || inst.a == 7) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn emit_pe_x64(m: Module, v: Verified) -> Vec<u8> fails { AirError } {
+    if m.funcs.len() == 0 {
+        fail AirError { code: 2, at: 0 }
+    }
+    let f0 = m.funcs[0]
+    if f0.param_len > 1 {
+        fail AirError { code: 6, at: 0 }
+    }
+    let raw_cli = has_cli_ops(m)
+
+    // --- Build .rdata (RVA 0x2000) ---
+    let rdata_rva: u64 = 8192 // 0x2000
+    let text_rva: u64 = 4096  // 0x1000
+    let rdata = std.bytes.Bytes.with_capacity(512)
+
+    // Import Directory Table (2 entries * 20 bytes = 40 bytes)
+    push_zeros(mut rdata, 40)
+
+    // 7 KERNEL32 imports:
+    // 0: GetStdHandle
+    // 1: WriteFile
+    // 2: ExitProcess
+    // 3: GetCommandLineA
+    // 4: GetProcessHeap
+    // 5: HeapAlloc
+    // 6: HeapFree
+    let n_imp: u64 = 7
+    let iat_off = rdata.len() // 40 (0x28)
+    let iat_size = (n_imp + 1) * 8
+    push_zeros(mut rdata, iat_size)
+    let ilt_off = rdata.len()
+    push_zeros(mut rdata, iat_size)
+
+    let dll_name_off = rdata.len()
+    rdata.push_str("KERNEL32.dll")
+    rdata.push_byte(0)
+    if (rdata.len() & 1) != 0 { rdata.push_byte(0) }
+
+    let names = [
+        "GetStdHandle",
+        "WriteFile",
+        "ExitProcess",
+        "GetCommandLineA",
+        "GetProcessHeap",
+        "HeapAlloc",
+        "HeapFree",
+    ]
+    let hn_rvas: Vec<u64> = []
+    for i in 0..n_imp {
+        if (rdata.len() & 1) != 0 { rdata.push_byte(0) }
+        hn_rvas.push(rdata_rva + rdata.len())
+        rdata.push_u16_le(0) // hint
+        rdata.push_str(names[i])
+        rdata.push_byte(0)
+    }
+
+    // Store raw ks string constants in .rdata (NUL-terminated)
+    let str_rvas: Vec<u64> = []
+    for si in 0..m.str_starts.len() {
+        str_rvas.push(rdata_rva + rdata.len())
+        let st = m.str_starts[si].to_u64()
+        let ln = m.str_lens[si].to_u64()
+        for bi in 0..ln {
+            rdata.push_byte(m.str_bytes[st + bi])
+        }
+        rdata.push_byte(0)
+    }
+
+    let rdata_vec = std.bytes.Bytes.into_vec(move rdata)
+    // Patch Import Descriptor[0]
+    patch_u32_le(mut rdata_vec, 0, (rdata_rva + ilt_off).to_u32())
+    patch_u32_le(mut rdata_vec, 12, (rdata_rva + dll_name_off).to_u32())
+    patch_u32_le(mut rdata_vec, 16, (rdata_rva + iat_off).to_u32())
+    for i in 0..n_imp {
+        let r = hn_rvas[i].to_u32()
+        patch_u32_le(mut rdata_vec, iat_off + i * 8, r)
+        patch_u32_le(mut rdata_vec, ilt_off + i * 8, r)
+    }
+
+    let iat_get_std_handle = rdata_rva + iat_off + 0
+    let iat_write_file     = rdata_rva + iat_off + 8
+    let iat_exit_process   = rdata_rva + iat_off + 16
+    let iat_get_cmd_line   = rdata_rva + iat_off + 24
+    let iat_get_proc_heap  = rdata_rva + iat_off + 32
+    let iat_heap_alloc     = rdata_rva + iat_off + 40
+    let iat_heap_free      = rdata_rva + iat_off + 48
+
+    // --- Build .text (RVA 0x1000) ---
+    let t = std.bytes.Bytes.with_capacity(2048)
+    let rip_off: Vec<u64> = []
+    let rip_rva: Vec<u64> = []
+    let fn_offs = Vec.filled<u64>(m.funcs.len(), 0)
+    let call_fix_off: Vec<u64> = []
+    let call_fix_fn: Vec<u64> = []
+
+    // _start stub at offset 0 (RVA 0x1000)
+    // sub rsp, 0x28 (aligns 16B for Win64 calls + 32B shadow space)
+    t.push_byte(72); t.push_byte(131); t.push_byte(236); t.push_byte(40)
+
+    let fix_start_call_f0: u64 = 0
+    let fix_parse_call: u64 = 0
+    let fix_print_call: u64 = 0
+    let helper_parse_off: u64 = 0
+    let helper_print_off: u64 = 0
+
+    if raw_cli && f0.param_len == 0 && f0.ret == TypeTag.I64 {
+        fix_start_call_f0 = emit_call_rel32(mut t)
+        // mov ecx, eax
+        t.push_byte(137); t.push_byte(193)
+        emit_call_iat(mut t, iat_exit_process, mut rip_off, mut rip_rva)
+    } else {
+        if f0.param_len == 1 {
+            fix_parse_call = emit_call_rel32(mut t)
+            // mov rcx, rax
+            t.push_byte(72); t.push_byte(137); t.push_byte(193)
+        }
+        fix_start_call_f0 = emit_call_rel32(mut t)
+        if f0.ret == TypeTag.I64 || f0.ret == TypeTag.U64 || f0.ret == TypeTag.Bool {
+            // mov rcx, rax
+            t.push_byte(72); t.push_byte(137); t.push_byte(193)
+            fix_print_call = emit_call_rel32(mut t)
+        }
+        // xor ecx, ecx; call ExitProcess
+        t.push_byte(49); t.push_byte(201)
+        emit_call_iat(mut t, iat_exit_process, mut rip_off, mut rip_rva)
+    }
+
+    // Helper: __air_parse_arg1() -> rax (reads GetCommandLineA, skips exe name, parses signed int64)
+    if !(raw_cli && f0.param_len == 0) && f0.param_len == 1 {
+        helper_parse_off = t.len()
+        // sub rsp, 40
+        t.push_byte(72); t.push_byte(131); t.push_byte(236); t.push_byte(40)
+        emit_call_iat(mut t, iat_get_cmd_line, mut rip_off, mut rip_rva)
+        // rsi = rax? No, avoid callee-saved! Use r10=ptr, r11=in_quote, rcx=acc, r8=neg
+        // mov r10, rax
+        t.push_byte(73); t.push_byte(137); t.push_byte(194)
+        // Skip leading quote or unquoted exe name:
+        // movzx eax, byte [r10] (41 0F B6 02)
+        t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(2)
+        // cmp al, '"' (34)
+        t.push_byte(60); t.push_byte(34)
+        let je_q = t.len(); t.push_byte(116); t.push_byte(0)
+        // unquoted loop: skip until ' ' (32) or 0
+        let l_unq = t.len()
+        t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(2)
+        t.push_byte(132); t.push_byte(192) // test al, al
+        let jz_sp = t.len(); t.push_byte(116); t.push_byte(0)
+        t.push_byte(60); t.push_byte(32) // cmp al, 32
+        let je_sp = t.len(); t.push_byte(116); t.push_byte(0)
+        t.push_byte(73); t.push_byte(255); t.push_byte(194) // inc r10
+        t.push_byte(235); t.push_byte((l_unq.to_i64() - (t.len().to_i64() + 1)).to_u8())
+        // quoted branch: inc r10; skip until '"' or 0; if '"' inc r10
+        let q_pos = t.len()
+        t.push_byte(73); t.push_byte(255); t.push_byte(194) // inc r10
+        let l_q = t.len()
+        t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(2)
+        t.push_byte(132); t.push_byte(192)
+        let jz_sp2 = t.len(); t.push_byte(116); t.push_byte(0)
+        t.push_byte(60); t.push_byte(34)
+        let je_qd = t.len(); t.push_byte(116); t.push_byte(0)
+        t.push_byte(73); t.push_byte(255); t.push_byte(194)
+        t.push_byte(235); t.push_byte((l_q.to_i64() - (t.len().to_i64() + 1)).to_u8())
+        let qd_pos = t.len()
+        t.push_byte(73); t.push_byte(255); t.push_byte(194) // inc r10
+        // skip spaces
+        let sp_pos = t.len()
+        t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(2)
+        t.push_byte(60); t.push_byte(32)
+        let jne_num = t.len(); t.push_byte(117); t.push_byte(0)
+        t.push_byte(73); t.push_byte(255); t.push_byte(194)
+        t.push_byte(235); t.push_byte((sp_pos.to_i64() - (t.len().to_i64() + 1)).to_u8())
+        // parse optional '-'
+        let num_pos = t.len()
+        // xor r8d, r8d; xor ecx, ecx
+        t.push_byte(69); t.push_byte(49); t.push_byte(192)
+        t.push_byte(49); t.push_byte(201)
+        t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(2)
+        t.push_byte(60); t.push_byte(45) // '-'
+        let jne_dig = t.len(); t.push_byte(117); t.push_byte(0)
+        // r8d = 1; inc r10
+        t.push_byte(65); t.push_byte(176); t.push_byte(1)
+        t.push_byte(73); t.push_byte(255); t.push_byte(194)
+        // digit loop
+        let dig_pos = t.len()
+        t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(2)
+        // sub eax, 48
+        t.push_byte(131); t.push_byte(232); t.push_byte(48)
+        // cmp eax, 9; ja done
+        t.push_byte(131); t.push_byte(248); t.push_byte(9)
+        let ja_done = t.len(); t.push_byte(119); t.push_byte(0)
+        // imul rcx, rcx, 10; add rcx, rax; inc r10
+        t.push_byte(72); t.push_byte(107); t.push_byte(201); t.push_byte(10)
+        t.push_byte(72); t.push_byte(1); t.push_byte(193)
+        t.push_byte(73); t.push_byte(255); t.push_byte(194)
+        t.push_byte(235); t.push_byte((dig_pos.to_i64() - (t.len().to_i64() + 1)).to_u8())
+        let done_pos = t.len()
+        // mov rax, rcx; test r8b, r8b; jz ret; neg rax
+        t.push_byte(72); t.push_byte(137); t.push_byte(200)
+        t.push_byte(69); t.push_byte(132); t.push_byte(192)
+        t.push_byte(116); t.push_byte(3) // jz +3 (skip neg rax)
+        t.push_byte(72); t.push_byte(247); t.push_byte(216) // neg rax
+        // add rsp, 40; ret
+        t.push_byte(72); t.push_byte(131); t.push_byte(196); t.push_byte(40)
+        t.push_byte(195)
+
+        // Short-jump patches inside __air_parse_arg1
+        let tv = std.bytes.Bytes.into_vec(move t)
+        tv[je_q + 1] = (q_pos.to_i64() - (je_q.to_i64() + 2)).to_u8()
+        tv[jz_sp + 1] = (sp_pos.to_i64() - (jz_sp.to_i64() + 2)).to_u8()
+        tv[je_sp + 1] = (sp_pos.to_i64() - (je_sp.to_i64() + 2)).to_u8()
+        tv[jz_sp2 + 1] = (sp_pos.to_i64() - (jz_sp2.to_i64() + 2)).to_u8()
+        tv[je_qd + 1] = (qd_pos.to_i64() - (je_qd.to_i64() + 2)).to_u8()
+        tv[jne_num + 1] = (num_pos.to_i64() - (jne_num.to_i64() + 2)).to_u8()
+        tv[jne_dig + 1] = (dig_pos.to_i64() - (jne_dig.to_i64() + 2)).to_u8()
+        tv[ja_done + 1] = (done_pos.to_i64() - (ja_done.to_i64() + 2)).to_u8()
+        t = std.bytes.Bytes.with_capacity(tv.len() + 2048)
+        t.push_bytes(tv.view_of())
+    }
+
+    // Helper: __air_print_i64(rcx = value)
+    if !(raw_cli && f0.param_len == 0) && (f0.ret == TypeTag.I64 || f0.ret == TypeTag.U64 || f0.ret == TypeTag.Bool) {
+        helper_print_off = t.len()
+        // sub rsp, 104  ([rsp+0..32]=shadow, [rsp+32..40]=lpOverlapped, [rsp+40..48]=saved r10, [rsp+48..80]=buf, [rsp+80..84]=written)
+        t.push_byte(72); t.push_byte(131); t.push_byte(236); t.push_byte(104)
+        // r10 = rsp + 79 (end pointer)
+        t.push_byte(76); t.push_byte(141); t.push_byte(84); t.push_byte(36); t.push_byte(79)
+        // byte [r10] = 10 ('\n')
+        t.push_byte(65); t.push_byte(198); t.push_byte(2); t.push_byte(10)
+        // r8 = 0 (neg flag); if signed & rcx < 0 -> r8=1, neg rcx
+        t.push_byte(69); t.push_byte(49); t.push_byte(192)
+        if f0.ret == TypeTag.I64 {
+            t.push_byte(72); t.push_byte(133); t.push_byte(201) // test rcx, rcx
+            t.push_byte(121); t.push_byte(6) // jns +6
+            t.push_byte(65); t.push_byte(176); t.push_byte(1) // mov r8b, 1
+            t.push_byte(72); t.push_byte(247); t.push_byte(217) // neg rcx
+        }
+        // mov rax, rcx; mov r11, 10
+        t.push_byte(72); t.push_byte(137); t.push_byte(200)
+        t.push_byte(73); t.push_byte(199); t.push_byte(195); t.push_u32_le(10)
+        // loop: dec r10; xor edx,edx; div r11; add dl, 48; mov [r10], dl; test rax,rax; jnz loop
+        let lp = t.len()
+        t.push_byte(73); t.push_byte(255); t.push_byte(202) // dec r10
+        t.push_byte(49); t.push_byte(210) // xor edx, edx
+        t.push_byte(73); t.push_byte(247); t.push_byte(243) // div r11
+        t.push_byte(128); t.push_byte(194); t.push_byte(48) // add dl, 48
+        t.push_byte(65); t.push_byte(136); t.push_byte(18) // mov [r10], dl
+        t.push_byte(72); t.push_byte(133); t.push_byte(192) // test rax, rax
+        t.push_byte(117); t.push_byte((lp.to_i64() - (t.len().to_i64() + 1)).to_u8())
+        // if r8b != 0: dec r10; mov byte [r10], 45 ('-')
+        t.push_byte(69); t.push_byte(132); t.push_byte(192)
+        t.push_byte(116); t.push_byte(7) // jz +7
+        t.push_byte(73); t.push_byte(255); t.push_byte(202) // dec r10 (3B)
+        t.push_byte(65); t.push_byte(198); t.push_byte(2); t.push_byte(45) // mov byte [r10], '-' (4B)
+        // Save buf ptr in [rsp+40], len in [rsp+44]? Just save r10 & len in stack before GetStdHandle!
+        // [rsp+80] is outside? Wait, [rsp+40] = r10 (8B), len = (rsp+80 - r10)
+        t.push_byte(76); t.push_byte(137); t.push_byte(84); t.push_byte(36); t.push_byte(40) // mov [rsp+40], r10
+        // mov ecx, -11 (STD_OUTPUT_HANDLE)
+        t.push_byte(185); push_i32_le(mut t, -11)
+        emit_call_iat(mut t, iat_get_std_handle, mut rip_off, mut rip_rva)
+        // rcx = rax (handle)
+        t.push_byte(72); t.push_byte(137); t.push_byte(193)
+        // rdx = [rsp+40] (buf)
+        t.push_byte(72); t.push_byte(139); t.push_byte(84); t.push_byte(36); t.push_byte(40)
+        // r8 = rsp+80 - rdx (len)
+        t.push_byte(76); t.push_byte(141); t.push_byte(68); t.push_byte(36); t.push_byte(80)
+        t.push_byte(73); t.push_byte(41); t.push_byte(208) // sub r8, rdx
+        // r9 = rsp+80 (&written)
+        t.push_byte(76); t.push_byte(141); t.push_byte(76); t.push_byte(36); t.push_byte(80)
+        // qword [rsp+32] = 0 (lpOverlapped)
+        t.push_byte(72); t.push_byte(199); t.push_byte(68); t.push_byte(36); t.push_byte(32); t.push_u32_le(0)
+        emit_call_iat(mut t, iat_write_file, mut rip_off, mut rip_rva)
+        // add rsp, 104; ret
+        t.push_byte(72); t.push_byte(131); t.push_byte(196); t.push_byte(104)
+        t.push_byte(195)
+    }
+
+    // --- Compile every Air function @f0..@fN ---
+    for fi in 0..m.funcs.len() {
+        let f = m.funcs[fi]
+        let base = v.fn_reg_base[fi].to_u64()
+        fn_offs[fi] = t.len()
+
+        // Prologue: push rbp; mov rbp, rsp; sub rsp, frame
+        // Slots: f.reg_count + 16 scratch slots for parallel-copy + 48 bytes for Win64 shadow/aligned call args
+        let max_copy: u64 = 16
+        let frame_raw = (f.reg_count.to_u64() + max_copy) * 8 + 48
+        let frame = align_up(frame_raw, 16)
+        t.push_byte(85) // push rbp
+        t.push_byte(72); t.push_byte(137); t.push_byte(229) // mov rbp, rsp
+        t.push_byte(72); t.push_byte(129); t.push_byte(236); t.push_u32_le(frame.to_u32()) // sub rsp, frame
+
+        // Store incoming Win64 params into slots 0..param_len
+        for pi in 0..f.param_len.to_u64() {
+            match pi {
+                0 => {
+                    t.push_byte(72); t.push_byte(137); t.push_byte(141) // mov [rbp+disp32], rcx
+                    push_i32_le(mut t, 0 - ((pi.to_i64() + 1) * 8))
+                },
+                1 => {
+                    t.push_byte(72); t.push_byte(137); t.push_byte(149) // mov [rbp+disp32], rdx
+                    push_i32_le(mut t, 0 - ((pi.to_i64() + 1) * 8))
+                },
+                2 => {
+                    t.push_byte(76); t.push_byte(137); t.push_byte(133) // mov [rbp+disp32], r8
+                    push_i32_le(mut t, 0 - ((pi.to_i64() + 1) * 8))
+                },
+                3 => {
+                    t.push_byte(76); t.push_byte(137); t.push_byte(141) // mov [rbp+disp32], r9
+                    push_i32_le(mut t, 0 - ((pi.to_i64() + 1) * 8))
+                },
+                _ => {
+                    // Caller stack arg at [rbp + 16 + 32 + (pi-4)*8]
+                    let src_disp = 48 + (pi.to_i64() - 4) * 8
+                    t.push_byte(72); t.push_byte(139); t.push_byte(133) // mov rax, [rbp + src_disp]
+                    push_i32_le(mut t, src_disp)
+                    emit_store_slot_rax(mut t, pi.to_u32())
+                },
+            }
+        }
+
+        let blk_offs = Vec.filled<u64>(f.blk_len.to_u64(), 0)
+        let jmp_fix_off: Vec<u64> = []
+        let jmp_fix_blk: Vec<u64> = []
+
+        for bi in 0..f.blk_len.to_u64() {
+            let blk = m.blocks[f.blk_start.to_u64() + bi]
+            blk_offs[bi] = t.len()
+            for ii in 0..blk.inst_len.to_u64() {
+                let inst = m.insts[blk.inst_start.to_u64() + ii]
+                match inst.op {
+                    OpKind.ConstI => {
+                        emit_mov_rax_imm64(mut t, m.i64s[inst.a.to_u64()])
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.ConstU => {
+                        emit_mov_rax_imm64(mut t, m.u64s[inst.a.to_u64()].to_i64())
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.ConstQ => {
+                        emit_mov_rax_imm64(mut t, if inst.a != 0 { 1 } else { 0 })
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.ConstNull => {
+                        t.push_byte(49); t.push_byte(192) // xor eax, eax
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.ConstS => {
+                        emit_lea_rip(mut t, str_rvas[inst.a.to_u64()], text_rva, mut rip_off, mut rip_rva)
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Add => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        t.push_byte(72); t.push_byte(1); t.push_byte(200) // add rax, rcx
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Sub => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        t.push_byte(72); t.push_byte(41); t.push_byte(200) // sub rax, rcx
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Mul => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        t.push_byte(72); t.push_byte(15); t.push_byte(175); t.push_byte(193) // imul rax, rcx
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Div => {
+                        let is_u = v.reg_types[base + inst.dst.to_u64()] == TypeTag.U64
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        if is_u {
+                            t.push_byte(49); t.push_byte(210) // xor edx, edx
+                            t.push_byte(72); t.push_byte(247); t.push_byte(241) // div rcx
+                        } else {
+                            t.push_byte(72); t.push_byte(153) // cqo
+                            t.push_byte(72); t.push_byte(247); t.push_byte(249) // idiv rcx
+                        }
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Rem => {
+                        let is_u = v.reg_types[base + inst.dst.to_u64()] == TypeTag.U64
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        if is_u {
+                            t.push_byte(49); t.push_byte(210) // xor edx, edx
+                            t.push_byte(72); t.push_byte(247); t.push_byte(241) // div rcx
+                        } else {
+                            t.push_byte(72); t.push_byte(153) // cqo
+                            t.push_byte(72); t.push_byte(247); t.push_byte(249) // idiv rcx
+                        }
+                        // mov rax, rdx
+                        t.push_byte(72); t.push_byte(137); t.push_byte(208)
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.And => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        t.push_byte(72); t.push_byte(33); t.push_byte(200) // and rax, rcx
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Or => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        t.push_byte(72); t.push_byte(9); t.push_byte(200) // or rax, rcx
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Xor => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        t.push_byte(72); t.push_byte(49); t.push_byte(200) // xor rax, rcx
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Shl => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        t.push_byte(72); t.push_byte(211); t.push_byte(224) // shl rax, cl
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Shr => {
+                        let is_u = v.reg_types[base + inst.dst.to_u64()] == TypeTag.U64
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        t.push_byte(72); t.push_byte(211)
+                        t.push_byte(if is_u { 232 } else { 248 }) // shr/sar rax, cl
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Eq | OpKind.Ne | OpKind.Lt | OpKind.Gt => {
+                        let is_u = v.reg_types[base + inst.a.to_u64()] == TypeTag.U64
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        t.push_byte(72); t.push_byte(57); t.push_byte(200) // cmp rax, rcx
+                        let cc: u8 = match inst.op {
+                            OpKind.Eq => 148, // sete
+                            OpKind.Ne => 149, // setne
+                            OpKind.Lt => if is_u { 146 } else { 156 }, // setb / setl
+                            _ => if is_u { 151 } else { 159 },         // seta / setg
+                        }
+                        emit_setcc_rax(mut t, cc)
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Load => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        // mov rax, [rax + rcx*8]
+                        t.push_byte(72); t.push_byte(139); t.push_byte(4); t.push_byte(200)
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.LoadByte => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        // movzx rax, byte [rax + rcx]
+                        t.push_byte(72); t.push_byte(15); t.push_byte(182); t.push_byte(4); t.push_byte(8)
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.PtrOff => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        t.push_byte(72); t.push_byte(1); t.push_byte(200) // add rax, rcx
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Store => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        emit_load_slot_rdx(mut t, inst.c)
+                        // mov [rax + rcx*8], rdx
+                        t.push_byte(72); t.push_byte(137); t.push_byte(20); t.push_byte(200)
+                    },
+                    OpKind.StoreByte => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        emit_load_slot_rcx(mut t, inst.b)
+                        emit_load_slot_rdx(mut t, inst.c)
+                        // mov [rax + rcx], dl
+                        t.push_byte(136); t.push_byte(20); t.push_byte(8)
+                    },
+                    OpKind.Call | OpKind.CallVoid => {
+                        if inst.arg_len > 4 {
+                            fail AirError { code: 6, at: inst.a.to_u64() }
+                        }
+                        for ai in 0..inst.arg_len.to_u64() {
+                            let ar = m.args[inst.arg_start.to_u64() + ai]
+                            emit_load_slot_rax(mut t, ar)
+                            match ai {
+                                0 => { t.push_byte(72); t.push_byte(137); t.push_byte(193) }, // rcx
+                                1 => { t.push_byte(72); t.push_byte(137); t.push_byte(194) }, // rdx
+                                2 => { t.push_byte(73); t.push_byte(137); t.push_byte(192) }, // r8
+                                _ => { t.push_byte(73); t.push_byte(137); t.push_byte(193) }, // r9
+                            }
+                        }
+                        let co = emit_call_rel32(mut t)
+                        call_fix_off.push(co)
+                        call_fix_fn.push(inst.a.to_u64())
+                        if inst.op == OpKind.Call {
+                            emit_store_slot_rax(mut t, inst.dst)
+                        }
+                    },
+                    OpKind.Intrinsic => {
+                        let as_ = inst.arg_start.to_u64()
+                        match inst.a {
+                            0 => {
+                                // Y0(n) -> HeapAlloc(GetProcessHeap(), 0, n)
+                                emit_call_iat(mut t, iat_get_proc_heap, mut rip_off, mut rip_rva)
+                                t.push_byte(72); t.push_byte(137); t.push_byte(193) // rcx = heap
+                                t.push_byte(49); t.push_byte(210) // xor edx, edx
+                                emit_load_slot_rax(mut t, m.args[as_])
+                                t.push_byte(73); t.push_byte(137); t.push_byte(192) // r8 = n
+                                emit_call_iat(mut t, iat_heap_alloc, mut rip_off, mut rip_rva)
+                                emit_store_slot_rax(mut t, inst.dst)
+                            },
+                            6 => {
+                                // Y6() -> 1 (minimal stub for raw CLI exit-code mode)
+                                emit_mov_rax_imm64(mut t, 1)
+                                emit_store_slot_rax(mut t, inst.dst)
+                            },
+                            8 => {
+                                // Y8(p) -> HeapFree(GetProcessHeap(), 0, p)
+                                emit_call_iat(mut t, iat_get_proc_heap, mut rip_off, mut rip_rva)
+                                t.push_byte(72); t.push_byte(137); t.push_byte(193) // rcx = heap
+                                t.push_byte(49); t.push_byte(210) // xor edx, edx
+                                emit_load_slot_rax(mut t, m.args[as_])
+                                t.push_byte(73); t.push_byte(137); t.push_byte(192) // r8 = p
+                                emit_call_iat(mut t, iat_heap_free, mut rip_off, mut rip_rva)
+                                emit_mov_rax_imm64(mut t, 0)
+                                emit_store_slot_rax(mut t, inst.dst)
+                            },
+                            9 | 10 => {
+                                // Y9/Y10(buf, len) -> WriteFile(GetStdHandle(-11/-12), buf, len, &written, 0)
+                                let h_id: i64 = if inst.a == 9 { -11 } else { -12 }
+                                emit_mov_rcx_imm64(mut t, h_id)
+                                emit_call_iat(mut t, iat_get_std_handle, mut rip_off, mut rip_rva)
+                                t.push_byte(72); t.push_byte(137); t.push_byte(193) // rcx = handle
+                                emit_load_slot_rdx(mut t, m.args[as_])             // rdx = buf
+                                emit_load_slot_rax(mut t, m.args[as_ + 1])
+                                t.push_byte(73); t.push_byte(137); t.push_byte(192) // r8 = len
+                                // Check r9 = rsp+40 (&written) is valid above [rsp+32..40]
+                                t.push_byte(76); t.push_byte(141); t.push_byte(76); t.push_byte(36); t.push_byte(40)
+                                t.push_byte(72); t.push_byte(199); t.push_byte(68); t.push_byte(36); t.push_byte(32); t.push_u32_le(0)
+                                emit_call_iat(mut t, iat_write_file, mut rip_off, mut rip_rva)
+                                emit_mov_rax_imm64(mut t, 0)
+                                emit_store_slot_rax(mut t, inst.dst)
+                            },
+                            _ => fail AirError { code: 3, at: inst.a.to_u64() },
+                        }
+                    },
+                    OpKind.Jump => {
+                        emit_parallel_copy(mut t, m, f, inst.a, inst.arg_start, inst.arg_len)
+                        let jo = emit_jmp_rel32(mut t)
+                        jmp_fix_off.push(jo)
+                        jmp_fix_blk.push(inst.a.to_u64())
+                    },
+                    OpKind.Branch => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        t.push_byte(72); t.push_byte(133); t.push_byte(192) // test rax, rax
+                        // je false_path (0F 84 rel32)
+                        t.push_byte(15); t.push_byte(132)
+                        let je_off = t.len()
+                        t.push_u32_le(0)
+                        // true path
+                        emit_parallel_copy(mut t, m, f, inst.b, inst.arg_start, inst.arg_len)
+                        let jt_off = emit_jmp_rel32(mut t)
+                        jmp_fix_off.push(jt_off)
+                        jmp_fix_blk.push(inst.b.to_u64())
+                        // false path
+                        let f_pos = t.len()
+                        emit_parallel_copy(mut t, m, f, inst.c, inst.alt_start, inst.alt_len)
+                        let jf_off = emit_jmp_rel32(mut t)
+                        jmp_fix_off.push(jf_off)
+                        jmp_fix_blk.push(inst.c.to_u64())
+                        // Patch je_off inline later via tmp vec? Push to jmp fix? Better: track in extra list!
+                        let _ = je_off
+                        let _ = f_pos
+                        jmp_fix_off.push(je_off)
+                        jmp_fix_blk.push(1000000 + f_pos)
+                    },
+                    OpKind.Ret => {
+                        emit_load_slot_rax(mut t, inst.a)
+                        t.push_byte(72); t.push_byte(137); t.push_byte(236) // mov rsp, rbp
+                        t.push_byte(93)  // pop rbp
+                        t.push_byte(195) // ret
+                    },
+                    OpKind.RetVoid => {
+                        t.push_byte(72); t.push_byte(137); t.push_byte(236) // mov rsp, rbp
+                        t.push_byte(93)  // pop rbp
+                        t.push_byte(195) // ret
+                    },
+                    _ => fail AirError { code: 3, at: inst.dst.to_u64() },
+                }
+            }
+        }
+
+        // Patch intra-function jumps (encode target directly in jmp_fix_blk; >=1000000 = raw offset)
+        let tv = std.bytes.Bytes.into_vec(move t)
+        for ji in 0..jmp_fix_off.len() {
+            let jo = jmp_fix_off[ji]
+            let target_off = if jmp_fix_blk[ji] >= 1000000 {
+                jmp_fix_blk[ji] - 1000000
+            } else {
+                blk_offs[jmp_fix_blk[ji]]
+            }
+            patch_i32_le(mut tv, jo, target_off.to_i64() - (jo.to_i64() + 4))
+        }
+        t = std.bytes.Bytes.with_capacity(tv.len() + 256)
+        t.push_bytes(tv.view_of())
+    }
+
+    // Finalize .text patches (calls + RIP-relative IAT/rdata)
+    let text_vec = std.bytes.Bytes.into_vec(move t)
+    patch_i32_le(mut text_vec, fix_start_call_f0, fn_offs[0].to_i64() - (fix_start_call_f0.to_i64() + 4))
+    if fix_parse_call != 0 {
+        patch_i32_le(mut text_vec, fix_parse_call, helper_parse_off.to_i64() - (fix_parse_call.to_i64() + 4))
+    }
+    if fix_print_call != 0 {
+        patch_i32_le(mut text_vec, fix_print_call, helper_print_off.to_i64() - (fix_print_call.to_i64() + 4))
+    }
+    for ci in 0..call_fix_off.len() {
+        let co = call_fix_off[ci]
+        let to = fn_offs[call_fix_fn[ci]]
+        patch_i32_le(mut text_vec, co, to.to_i64() - (co.to_i64() + 4))
+    }
+    for ri in 0..rip_off.len() {
+        let ro = rip_off[ri]
+        let target_r = rip_rva[ri]
+        let next_ip_rva = text_rva + ro + 4
+        patch_i32_le(mut text_vec, ro, target_r.to_i64() - next_ip_rva.to_i64())
+    }
+
+    // --- Assemble final PE32+ image ---
+    let file_align: u64 = 512
+    let sec_align: u64 = 4096
+    let text_len = text_vec.len()
+    let text_raw = align_up(text_len, file_align)
+    let rdata_len = rdata_vec.len()
+    let rdata_raw = align_up(rdata_len, file_align)
+    let size_of_image = align_up(rdata_rva + rdata_len, sec_align)
+
+    let pe = std.bytes.Bytes.with_capacity(512 + text_raw + rdata_raw)
+    // DOS header (64 bytes)
+    pe.push_byte(77); pe.push_byte(90) // "MZ"
+    push_zeros(mut pe, 58)
+    pe.push_u32_le(64) // e_lfanew = 0x40
+    // PE signature (4 bytes)
+    pe.push_byte(80); pe.push_byte(69); pe.push_byte(0); pe.push_byte(0)
+    // COFF header (20 bytes)
+    pe.push_u16_le(34404) // Machine = 0x8664 (AMD64)
+    pe.push_u16_le(2)     // NumberOfSections = 2
+    pe.push_u32_le(0)     // TimeDateStamp
+    pe.push_u32_le(0)     // PointerToSymbolTable
+    pe.push_u32_le(0)     // NumberOfSymbols
+    pe.push_u16_le(240)   // SizeOfOptionalHeader = 0xF0
+    pe.push_u16_le(34)    // Characteristics = EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+    // Optional header PE32+ (240 bytes)
+    pe.push_u16_le(523)   // Magic = 0x020B
+    pe.push_byte(14); pe.push_byte(0) // Linker version
+    pe.push_u32_le(text_raw.to_u32())  // SizeOfCode
+    pe.push_u32_le(rdata_raw.to_u32()) // SizeOfInitializedData
+    pe.push_u32_le(0)                  // SizeOfUninitializedData
+    pe.push_u32_le(text_rva.to_u32())  // AddressOfEntryPoint = 0x1000
+    pe.push_u32_le(text_rva.to_u32())  // BaseOfCode
+    pe.push_u64_le(5368709120)         // ImageBase = 0x140000000
+    pe.push_u32_le(sec_align.to_u32()) // SectionAlignment
+    pe.push_u32_le(file_align.to_u32())// FileAlignment
+    pe.push_u16_le(6); pe.push_u16_le(0) // OS version 6.0
+    pe.push_u16_le(0); pe.push_u16_le(0) // Image version
+    pe.push_u16_le(6); pe.push_u16_le(0) // Subsystem version 6.0
+    pe.push_u32_le(0)                    // Win32VersionValue
+    pe.push_u32_le(size_of_image.to_u32())
+    pe.push_u32_le(512)                  // SizeOfHeaders = 0x200
+    pe.push_u32_le(0)                    // CheckSum
+    pe.push_u16_le(3)                    // Subsystem = CONSOLE
+    pe.push_u16_le(33024)                // DllCharacteristics = 0x8100 (NX_COMPAT|TERMINAL_SERVER_AWARE, no relocs needed)
+    pe.push_u64_le(1048576)              // SizeOfStackReserve = 1 MB
+    pe.push_u64_le(4096)                 // SizeOfStackCommit
+    pe.push_u64_le(1048576)              // SizeOfHeapReserve = 1 MB
+    pe.push_u64_le(4096)                 // SizeOfHeapCommit
+    pe.push_u32_le(0)                    // LoaderFlags
+    pe.push_u32_le(16)                   // NumberOfRvaAndSizes
+    // Data directories (16 * 8 = 128 bytes)
+    push_zeros(mut pe, 8)                                    // [0] Export
+    pe.push_u32_le(rdata_rva.to_u32()); pe.push_u32_le(40)   // [1] Import
+    push_zeros(mut pe, 80)                                   // [2..11]
+    pe.push_u32_le((rdata_rva + iat_off).to_u32()); pe.push_u32_le(iat_size.to_u32()) // [12] IAT
+    push_zeros(mut pe, 24)                                   // [13..15]
+
+    // Section 0: .text (40 bytes)
+    pe.push_str(".text")
+    push_zeros(mut pe, 3)
+    pe.push_u32_le(text_len.to_u32())
+    pe.push_u32_le(text_rva.to_u32())
+    pe.push_u32_le(text_raw.to_u32())
+    pe.push_u32_le(512)
+    push_zeros(mut pe, 12)
+    pe.push_u32_le(1610612768) // 0x60000020 (CODE|EXECUTE|READ)
+
+    // Section 1: .rdata (40 bytes)
+    pe.push_str(".rdata")
+    push_zeros(mut pe, 2)
+    pe.push_u32_le(rdata_len.to_u32())
+    pe.push_u32_le(rdata_rva.to_u32())
+    pe.push_u32_le(rdata_raw.to_u32())
+    pe.push_u32_le((512 + text_raw).to_u32())
+    push_zeros(mut pe, 12)
+    pe.push_u32_le(1073741888) // 0x40000040 (INITIALIZED_DATA|READ)
+
+    // Pad headers to 0x200
+    push_zeros(mut pe, 512 - pe.len())
+    // .text
+    pe.push_bytes(text_vec.view_of())
+    push_zeros(mut pe, text_raw - text_len)
+    // .rdata
+    pe.push_bytes(rdata_vec.view_of())
+    push_zeros(mut pe, rdata_raw - rdata_len)
+
+    std.bytes.Bytes.into_vec(move pe)
+}

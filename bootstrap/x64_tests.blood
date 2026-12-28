@@ -1,0 +1,23 @@
+namespace air
+
+test "emits valid minimal PE32+ x86-64 image for hello world" {
+    let src = "A1Fi:B:ks12:hello world\n;ki12;Y9(0,1);Y6();ki0;R4"
+    let m = parse(src)?
+    let v = verify(m)?
+    let pe = emit_pe_x64(m, v)?
+    // MZ header
+    assert pe[0] == 77 && pe[1] == 90
+    // PE\0\0 at 0x40
+    assert pe[64] == 80 && pe[65] == 69 && pe[66] == 0 && pe[67] == 0
+    // Tiny size: 512 header + 512 .text + 512 .rdata = 1536 bytes!
+    assert pe.len() == 1536
+}
+
+test "emits valid PE32+ x86-64 image for recursive fib" {
+    let src = "A1Fii:Bi:ki2;L0,1;T2?1():2()|B:R0|B:ki1;s0,3;c0(4);ki2;s0,6;c0(7);a5,8;R9"
+    let m = parse(src)?
+    let v = verify(m)?
+    let pe = emit_pe_x64(m, v)?
+    assert pe[0] == 77 && pe[1] == 90
+    assert pe.len() <= 2560
+}

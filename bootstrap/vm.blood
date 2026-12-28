@@ -1,0 +1,250 @@
+namespace air
+
+// Tiny reference oracle VM used only for differential testing against native LLVM output.
+
+@derive(Copy)
+pub enum Val {
+    I(i64),
+    U(u64),
+    F(f64),
+    Q(bool),
+    Unit,
+}
+
+pub struct VmError {
+    pub msg: str,
+}
+
+priv fn val_to_i64(v: Val) -> i64 fails { VmError } {
+    match v {
+        Val.I(x) => x,
+        _ => fail VmError { msg: "expected i64" },
+    }
+}
+
+priv fn val_to_bool(v: Val) -> bool fails { VmError } {
+    match v {
+        Val.Q(x) => x,
+        _ => fail VmError { msg: "expected bool" },
+    }
+}
+
+pub fn eval_func(m: Module, v: Verified, fn_idx: u64, init_args: [Val], depth: u64) -> Val fails { VmError } {
+    if depth > 256 {
+        fail VmError { msg: "recursion limit" }
+    }
+    let f = m.funcs[fn_idx]
+    let regs = Vec.filled<Val>(f.reg_count.to_u64(), Val.Unit)
+    for i in 0..init_args.len() {
+        regs[i] = init_args[i]
+    }
+    let cur_blk: u64 = 0
+    let steps: u64 = 0
+
+    while true {
+        steps += 1
+        if steps > 1000000 {
+            fail VmError { msg: "step limit" }
+        }
+        let blk = m.blocks[f.blk_start.to_u64() + cur_blk]
+        for ii in 0..blk.inst_len.to_u64() {
+            let inst = m.insts[blk.inst_start.to_u64() + ii]
+            match inst.op {
+                OpKind.ConstI => regs[inst.dst.to_u64()] = Val.I(m.i64s[inst.a.to_u64()]),
+                OpKind.ConstU => regs[inst.dst.to_u64()] = Val.U(m.u64s[inst.a.to_u64()]),
+                OpKind.ConstF => regs[inst.dst.to_u64()] = Val.F(m.f64s[inst.a.to_u64()]),
+                OpKind.ConstQ => regs[inst.dst.to_u64()] = Val.Q(inst.a != 0),
+                OpKind.Add => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.I(x + y),
+                        (Val.U(x), Val.U(y)) => Val.U(x + y),
+                        (Val.F(x), Val.F(y)) => Val.F(x + y),
+                        _ => fail VmError { msg: "bad add" },
+                    }
+                },
+                OpKind.Sub => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.I(x - y),
+                        (Val.U(x), Val.U(y)) => Val.U(x - y),
+                        (Val.F(x), Val.F(y)) => Val.F(x - y),
+                        _ => fail VmError { msg: "bad sub" },
+                    }
+                },
+                OpKind.Mul => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.I(x * y),
+                        (Val.U(x), Val.U(y)) => Val.U(x * y),
+                        (Val.F(x), Val.F(y)) => Val.F(x * y),
+                        _ => fail VmError { msg: "bad mul" },
+                    }
+                },
+                OpKind.Div => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.I(x / y),
+                        (Val.U(x), Val.U(y)) => Val.U(x / y),
+                        (Val.F(x), Val.F(y)) => Val.F(x / y),
+                        _ => fail VmError { msg: "bad div" },
+                    }
+                },
+                OpKind.Rem => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.I(x % y),
+                        (Val.U(x), Val.U(y)) => Val.U(x % y),
+                        _ => fail VmError { msg: "bad rem" },
+                    }
+                },
+                OpKind.And => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.I(x & y),
+                        (Val.U(x), Val.U(y)) => Val.U(x & y),
+                        _ => fail VmError { msg: "bad and" },
+                    }
+                },
+                OpKind.Or => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.I(x | y),
+                        (Val.U(x), Val.U(y)) => Val.U(x | y),
+                        _ => fail VmError { msg: "bad or" },
+                    }
+                },
+                OpKind.Xor => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.I(x ^ y),
+                        (Val.U(x), Val.U(y)) => Val.U(x ^ y),
+                        _ => fail VmError { msg: "bad xor" },
+                    }
+                },
+                OpKind.Shl => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.I(x << (y & 63)),
+                        (Val.U(x), Val.U(y)) => Val.U(x << (y & 63)),
+                        _ => fail VmError { msg: "bad shl" },
+                    }
+                },
+                OpKind.Shr => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.I(x >> (y & 63)),
+                        (Val.U(x), Val.U(y)) => Val.U(x >> (y & 63)),
+                        _ => fail VmError { msg: "bad shr" },
+                    }
+                },
+                OpKind.Eq => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.Q(x == y),
+                        (Val.U(x), Val.U(y)) => Val.Q(x == y),
+                        (Val.F(x), Val.F(y)) => Val.Q(x == y),
+                        (Val.Q(x), Val.Q(y)) => Val.Q(x == y),
+                        _ => fail VmError { msg: "bad eq" },
+                    }
+                },
+                OpKind.Ne => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.Q(x != y),
+                        (Val.U(x), Val.U(y)) => Val.Q(x != y),
+                        (Val.F(x), Val.F(y)) => Val.Q(x != y),
+                        (Val.Q(x), Val.Q(y)) => Val.Q(x != y),
+                        _ => fail VmError { msg: "bad ne" },
+                    }
+                },
+                OpKind.Lt => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.Q(x < y),
+                        (Val.U(x), Val.U(y)) => Val.Q(x < y),
+                        (Val.F(x), Val.F(y)) => Val.Q(x < y),
+                        _ => fail VmError { msg: "bad lt" },
+                    }
+                },
+                OpKind.Gt => {
+                    let lv = regs[inst.a.to_u64()]
+                    let rv = regs[inst.b.to_u64()]
+                    regs[inst.dst.to_u64()] = match (lv, rv) {
+                        (Val.I(x), Val.I(y)) => Val.Q(x > y),
+                        (Val.U(x), Val.U(y)) => Val.Q(x > y),
+                        (Val.F(x), Val.F(y)) => Val.Q(x > y),
+                        _ => fail VmError { msg: "bad gt" },
+                    }
+                },
+                OpKind.Call => {
+                    let call_args: Vec<Val> = []
+                    for ai in 0..inst.arg_len.to_u64() {
+                        call_args.push(regs[m.args[inst.arg_start.to_u64() + ai].to_u64()])
+                    }
+                    let res = eval_func(m, v, inst.a.to_u64(), call_args.view_of(), depth + 1)?
+                    regs[inst.dst.to_u64()] = res
+                },
+                OpKind.CallVoid => {
+                    let call_args: Vec<Val> = []
+                    for ai in 0..inst.arg_len.to_u64() {
+                        call_args.push(regs[m.args[inst.arg_start.to_u64() + ai].to_u64()])
+                    }
+                    let _ = eval_func(m, v, inst.a.to_u64(), call_args.view_of(), depth + 1)?
+                },
+                OpKind.Jump => {
+                    let tb = m.blocks[f.blk_start.to_u64() + inst.a.to_u64()]
+                    // Snapshot args before writing so swapped block args (e.g. loop carry) work cleanly
+                    let tmp: Vec<Val> = []
+                    for ai in 0..inst.arg_len.to_u64() {
+                        tmp.push(regs[m.args[inst.arg_start.to_u64() + ai].to_u64()])
+                    }
+                    for ai in 0..tmp.len() {
+                        regs[tb.reg_base.to_u64() + ai] = tmp[ai]
+                    }
+                    cur_blk = inst.a.to_u64()
+                    break
+                },
+                OpKind.Branch => {
+                    let cond = val_to_bool(regs[inst.a.to_u64()])?
+                    let target = if cond { inst.b.to_u64() } else { inst.c.to_u64() }
+                    let a_start = if cond { inst.arg_start.to_u64() } else { inst.alt_start.to_u64() }
+                    let a_len = if cond { inst.arg_len.to_u64() } else { inst.alt_len.to_u64() }
+                    let tb = m.blocks[f.blk_start.to_u64() + target]
+                    let tmp: Vec<Val> = []
+                    for ai in 0..a_len {
+                        tmp.push(regs[m.args[a_start + ai].to_u64()])
+                    }
+                    for ai in 0..tmp.len() {
+                        regs[tb.reg_base.to_u64() + ai] = tmp[ai]
+                    }
+                    cur_blk = target
+                    break
+                },
+                OpKind.Ret => {
+                    return regs[inst.a.to_u64()]
+                },
+                OpKind.RetVoid => {
+                    return Val.Unit
+                },
+                OpKind.ConstNull | OpKind.ConstS | OpKind.Load | OpKind.LoadByte | OpKind.Store | OpKind.StoreByte | OpKind.PtrOff | OpKind.Intrinsic => {
+                    fail VmError { msg: "memory/os ops unsupported in oracle vm" }
+                },
+            }
+        }
+    }
+    Val.Unit
+}

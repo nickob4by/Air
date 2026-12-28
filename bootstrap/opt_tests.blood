@@ -1,0 +1,97 @@
+namespace air
+
+test "bitwise and shift ops match between parser, verifier, vm, and llvm ir" {
+    // f0(a:i, b:i)->i: ((a & b) | (a ^ b)) << 1 >> 1
+    let src = "A1Fiii:Bii:A0,1;X0,1;O2,3;ki1;S4,5;H6,5;R7"
+    let m = parse(src)?
+    let v = verify(m)?
+    let r = eval_func(m, v, 0, [Val.I(12), Val.I(10)], 0)?
+    // (12|10) = 14
+    assert r is Val.I(x) && x == 14
+    let ll = emit_llvm(m, v, false)?
+    assert ll.contains("and i64")
+    assert ll.contains("or i64")
+    assert ll.contains("xor i64")
+    assert ll.contains("shl i64")
+    assert ll.contains("ashr i64")
+    assert ll.contains("memory(none)")
+}
+
+test "emits nsw, nuw, fast-math, and branch probability metadata" {
+    let i_src = "A1Fii:Bi:ki2;L0,1;T-2?1():2()|B:R0|B:ki1;!s0,3;c0(4);ki2;!s0,6;c0(7);!a5,8;R9"
+    let m1 = parse(i_src)?
+    let v1 = verify(m1)?
+    let ll1 = emit_llvm(m1, v1, false)?
+    assert ll1.contains("sub nsw i64")
+    assert ll1.contains("add nsw i64")
+    assert ll1.contains("!prof !1")
+    assert ll1.contains("memory(none)")
+
+    let u_src = "A1Fuuu:Buu:!a0,1;R2"
+    let m2 = parse(u_src)?
+    let v2 = verify(m2)?
+    let ll2 = emit_llvm(m2, v2, false)?
+    assert ll2.contains("add nuw i64")
+
+    let f_src = "A1Ffff:Bff:!m0,1;!d2,1;R3"
+    let m3 = parse(f_src)?
+    let v3 = verify(m3)?
+    let ll3 = emit_llvm(m3, v3, false)?
+    assert ll3.contains("fmul fast double")
+    assert ll3.contains("fdiv fast double")
+
+    // Pure inference stops when function calls an impure function
+    let imp_src = r"A1Fip:Bp:c1(0);R1$Fip:Bp:ki0;li0,1;R2"
+    let m4 = parse(imp_src)?
+    let v4 = verify(m4)?
+    let ll4 = emit_llvm(m4, v4, false)?
+    assert !ll4.contains("memory(none)")
+}
+
+test "collatz_opt matches collatz in oracle vm" {
+    let naive = "A1Fii:Bi:ki1;ki0;ki2;ki3;ki0;J1(1,2)|Bii:G6,0;T8?2():3(6,7)|B:R7|Bii:G9,1;T11?4():7()|B:r9,3;E12,5;T13?5():6()|B:d9,3;a10,1;J3(14,15)|B:m9,4;a16,1;a10,1;J3(17,18)|B:a6,1;J1(19,10)"
+    let opt = "A1Fii:Bi:ki1;ki0;ki2;ki3;ki0;J1(1,2)|Bii:G6,0;T-8?2():3(6,7)|B:R7|Bii:G9,1;T+11?4():7()|B:A9,1;E12,5;T13?5():6()|B:H9,1;!a10,1;J3(14,15)|B:!m9,4;!a16,1;!a10,1;J3(17,18)|B:!a6,1;J1(19,10)"
+    let mn = parse(naive)?
+    let vn = verify(mn)?
+    let rn = eval_func(mn, vn, 0, [Val.I(100)], 0)?
+    let mo = parse(opt)?
+    let vo = verify(mo)?
+    let ro = eval_func(mo, vo, 0, [Val.I(100)], 0)?
+    assert rn is Val.I(xn) && ro is Val.I(xo) && xn == xo
+}
+
+test "rejects ! on unsupported op and bitwise on floats" {
+    let r1 = try { parse("A1Fi:B:ki1;!r0,0;R1")? }
+    assert r1 is .Err(e) && e.code == 3
+
+    let m2 = parse("A1Ffff:Bff:A0,1;R2")?
+    let r2 = try { verify(m2)? }
+    assert r2 is .Err(e) && e.code == 4
+}
+
+test "parses, verifies, and lowers v0.3 byte ops, ptr offset, null ptr, and Y0-Y10 intrinsics" {
+    let src = "A1Fi:B:ki64;Y0(0);ki0;ki65;p1,2,3;g1,2;z1,2;kp0;E5,6;Y9(1,2);Y6();Y7(0);Y8(1);R4"
+    let m = parse(src)?
+    let v = verify(m)?
+    let ll = emit_llvm(m, v, true)?
+    assert ll.contains("call ptr @malloc(i64 %r0)")
+    assert ll.contains("store i8 %tb")
+    assert ll.contains("load i8, ptr %t")
+    assert ll.contains("zext i8")
+    assert ll.contains("call i64 @fwrite(ptr %r1, i64 1, i64 %r2")
+    assert ll.contains("store i64 %ac64, ptr @__air_argc")
+    assert ll.contains("call i64 @f0()")
+    assert !ll.contains("memory(none)")
+}
+
+test "parses, verifies, and lowers ks byte-string literals including spaces and newlines" {
+    let src = "A1Fi:B:ks12:hello world\n;ki12;Y9(0,1);Y6();ki0;R4"
+    assert src.len() == 49
+    let m = parse(src)?
+    let v = verify(m)?
+    assert m.str_starts.len() == 1
+    assert m.str_lens[0] == 12
+    let ll = emit_llvm(m, v, true)?
+    assert ll.contains("@.s0 = private unnamed_addr constant [13 x i8] c\"hello world\\0A\\00\"")
+    assert ll.contains("getelementptr inbounds i8, ptr @.s0, i64 0")
+}

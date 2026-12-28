@@ -1,0 +1,93 @@
+namespace air
+
+test "verifies and evaluates recursive fib in oracle vm" {
+    let src = "A1Fii:Bi:ki2;L0,1;T2?1():2()|B:R0|B:ki1;s0,3;c0(4);ki2;s0,6;c0(7);a5,8;R9"
+    let m = parse(src)?
+    let v = verify(m)?
+    let res = eval_func(m, v, 0, [Val.I(10)], 0)?
+    assert res is Val.I(x) && x == 55
+}
+
+test "verifies and evaluates loop with block args (sum 1..n)" {
+    // f0(n:i)->i:
+    //   b0(%0:i): %1=0; %2=0; J1(%1,%2)
+    //   b1(%3:i,%4:i): %5=%3<0? no, %5=%3>%0; T5?2():3()
+    //   b2(): R%4
+    //   b3(): %6=%4+%3; %7=1; %8=%3+%7; J1(%8,%6)
+    let src = "A1Fii:Bi:ki0;ki0;J1(1,2)|Bii:G3,0;T5?2():3()|B:R4|B:a4,3;ki1;a3,7;J1(8,6)"
+    let m = parse(src)?
+    let v = verify(m)?
+    let res = eval_func(m, v, 0, [Val.I(10)], 0)?
+    assert res is Val.I(x) && x == 55
+}
+
+test "verifies swapped block args (iterative fib)" {
+    // f0(n:i)->i:
+    //   b0(%0:i): %1=0; %2=1; %3=0; J1(%1,%2,%3)
+    //   b1(%4:i,%5:i,%6:i): %7=%6<%0; T7?2():3()
+    //   b2(): %8=%4+%5; %9=1; %10=%6+%9; J1(%5,%8,%10)
+    //   b3(): R%4
+    let src = "A1Fii:Bi:ki0;ki1;ki0;J1(1,2,3)|Biii:L6,0;T7?2():3()|B:a4,5;ki1;a6,9;J1(5,8,10)|B:R4"
+    let m = parse(src)?
+    let v = verify(m)?
+    let res = eval_func(m, v, 0, [Val.I(20)], 0)?
+    assert res is Val.I(x) && x == 6765
+}
+
+test "verifies multi-function with void call and ptr load/store" {
+    let src = r"A1Fvpi:Bpi:li0,1;w0,1,2;x1(2);R$Fvi:Bi:R"
+    let m = parse(src)?
+    let v = verify(m)?
+    let ll = emit_llvm(m, v, false)?
+    assert ll.contains("define void @f0(ptr %r0, i64 %r1)")
+    assert ll.contains("getelementptr inbounds i64")
+    assert ll.contains("tail call void @f1")
+}
+
+test "rejects type mismatch, bad arity, entry mismatch, and sibling-branch dominance" {
+    // E04: add i64 and f64
+    let m1 = parse("A1Fi:B:ki1;kf2.0;a0,1;R2")?
+    let r1 = try { verify(m1)? }
+    assert r1 is .Err(e) && e.code == 4
+
+    // E04: condition is i64 not bool
+    let m2 = parse("A1Fi:B:ki1;T0?1():1()|B:R0")?
+    let r2 = try { verify(m2)? }
+    assert r2 is .Err(e) && e.code == 4
+
+    // E06: wrong call arity
+    let m3 = parse("A1Fii:Bi:c0(0,0);R1")?
+    let r3 = try { verify(m3)? }
+    assert r3 is .Err(e) && e.code == 6
+
+    // E08: entry block params != fn params
+    let m4 = parse("A1Fii:Bf:ki0;R1")?
+    let r4 = try { verify(m4)? }
+    assert r4 is .Err(e) && e.code == 8
+
+    // E05: non-dominating register used from sibling branch
+    let m5 = parse("A1Fiiq:Biq:T1?1():2()|B:ki7;J3()|B:ki9;J3()|B:R2")?
+    let r5 = try { verify(m5)? }
+    assert r5 is .Err(e) && e.code == 5
+
+    // E04: calling void fn with `c`
+    let m6 = parse(r"A1Fi:B:c1();R0$Fv:B:R")?
+    let r6 = try { verify(m6)? }
+    assert r6 is .Err(e) && e.code == 4
+}
+
+test "emits valid llvm ir for fib with phi-free and loop phi modules" {
+    let fib = "A1Fii:Bi:ki2;L0,1;T2?1():2()|B:R0|B:ki1;s0,3;c0(4);ki2;s0,6;c0(7);a5,8;R9"
+    let m = parse(fib)?
+    let v = verify(m)?
+    let ll = emit_llvm(m, v, true)?
+    assert ll.contains("define i64 @f0(i64 %r0)")
+    assert ll.contains("tail call i64 @f0")
+    assert ll.contains("define i32 @main")
+
+    let iter_fib = "A1Fii:Bi:ki0;ki1;ki0;J1(1,2,3)|Biii:L6,0;T7?2():3()|B:a4,5;ki1;a6,9;J1(5,8,10)|B:R4"
+    let m2 = parse(iter_fib)?
+    let v2 = verify(m2)?
+    let ll2 = emit_llvm(m2, v2, true)?
+    assert ll2.contains("phi i64 [ %r1, %b0 ], [ %r5, %b2 ]")
+}

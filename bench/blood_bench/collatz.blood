@@ -1,0 +1,25 @@
+namespace air_bench.collatz
+
+pub fn collatz(n: i64) -> i64 {
+    let total: i64 = 0
+    for k in 1..=n {
+        let cur = k
+        while cur > 1 {
+            if cur % 2 == 0 {
+                cur = cur / 2
+            } else {
+                cur = cur * 3 + 1
+            }
+            total += 1
+        }
+    }
+    total
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let n: i64 = if args.len() > 0 { std.num.parse_i64(args[0])? } else { 0 }
+        std.sys.Stdio.write_out("${collatz(n)}\n")?
+    }
+}

@@ -1,0 +1,13 @@
+**/.blood/
+bench/out/
+examples/fast/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+*.ll
+*.s
+/air

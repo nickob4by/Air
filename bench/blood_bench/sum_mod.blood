@@ -1,0 +1,17 @@
+namespace air_bench.sum_mod
+
+pub fn sum_mod(n: i64) -> i64 {
+    let acc: i64 = 0
+    for i in 0..n {
+        acc += i % 97
+    }
+    acc
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let n: i64 = if args.len() > 0 { std.num.parse_i64(args[0])? } else { 0 }
+        std.sys.Stdio.write_out("${sum_mod(n)}\n")?
+    }
+}
