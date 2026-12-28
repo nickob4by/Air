@@ -1,0 +1,556 @@
+# Pure-Air PDF Page Counter & Standalone Per-Page Splitter (splitter.py port)
+# Preserves original object numbers and rewrites /Pages (/Kids [P 0 R] /Count 1) + xref table.
+# Zero PyMuPDF, zero pypdf, zero Python, zero C.
+# Usage: pdf_split_air <input.pdf> [out_dir]
+
+fn ^main i
+  blk @entry
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %np = kp0
+    let %a1 = Y7(%c1)
+    let %a2 = Y7(%c2)
+    let %bad = E%a1, %np
+    T-%bad ? @usage() : @open()
+  blk @usage
+    let %u = ks"usage: pdf_split_air <file.pdf> [out_dir]\n"
+    let %ul = ki42
+    Y10(%u, %ul)
+    R%c1
+  blk @open
+    let %mode = ks"rb"
+    let %fp = Y1(%a1, %mode)
+    let %fbad = E%fp, %np
+    T-%fbad ? @err() : @read()
+  blk @err
+    let %em = ks"error: cannot open PDF\n"
+    let %el = ki22
+    Y10(%em, %el)
+    R%c1
+  blk @read
+    let %cap = ki16777216
+    let %buf = Y0(%cap)
+    let %nread = Y2(%buf, %cap, %fp)
+    Y4(%fp)
+    let %pages = c^count_pdf_pages(%buf, %nread)
+    let %has_out = E%a2, %np
+    T%has_out ? @summary() : @do_split()
+  blk @do_split
+    Y45(%a2)
+    let %written = c^split_pdf(%buf, %nread, %a2)
+    let %ws1 = ks"split="
+    let %lws1 = ki6
+    Y9(%ws1, %lws1)
+    x^print_i64(%written)
+    let %ws2 = ks" "
+    let %lws2 = ki1
+    Y9(%ws2, %lws2)
+    J@summary()
+  blk @summary
+    let %s1 = ks"pages="
+    let %l1 = ki6
+    Y9(%s1, %l1)
+    x^print_i64(%pages)
+    let %s2 = ks" bytes="
+    let %l2 = ki7
+    Y9(%s2, %l2)
+    x^print_i64(%nread)
+    let %nl = ks"\n"
+    let %nll = ki1
+    Y9(%nl, %nll)
+    Y8(%buf)
+    R%c0
+
+fn ^match_at qpiipi
+  blk @entry %buf:p %pos:i %len:i %pat:p %plen:i
+    let %end = !a%pos, %plen
+    let %oob = G%end, %len
+    T-%oob ? @no() : @go()
+  blk @no
+    let %f = kq0
+    R%f
+  blk @go
+    let %z = ki0
+    let %one = ki1
+    J@l(%z)
+  blk @l %i:i
+    let %lt = L%i, %plen
+    T+%lt ? @cmp() : @yes()
+  blk @cmp
+    let %bi = !a%pos, %i
+    let %cb = g%buf, %bi
+    let %pb = g%pat, %i
+    let %eq = E%cb, %pb
+    T+%eq ? @nxt() : @no()
+  blk @nxt
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @yes
+    let %t = kq1
+    R%t
+
+fn ^find_bytes ipiipi
+  blk @entry %buf:p %s0:i %s1:i %pat:p %plen:i
+    let %one = ki1
+    let %neg1 = ki-1
+    J@l(%s0)
+  blk @l %i:i
+    let %end = !a%i, %plen
+    let %lt = L%end, %s1
+    let %eq = E%end, %s1
+    let %ok = O%lt, %eq
+    T+%ok ? @chk() : @miss()
+  blk @chk
+    let %hit = c^match_at(%buf, %i, %s1, %pat, %plen)
+    T%hit ? @found() : @nxt()
+  blk @found
+    R%i
+  blk @nxt
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @miss
+    R%neg1
+
+fn ^is_digit qi
+  blk @entry %b:i
+    let %d0 = ki48
+    let %d9 = ki57
+    let %ge = G%b, %d0
+    let %e0 = E%b, %d0
+    let %o0 = O%ge, %e0
+    let %le = L%b, %d9
+    let %e9 = E%b, %d9
+    let %o9 = O%le, %e9
+    let %r = A%o0, %o9
+    R%r
+
+fn ^c_strlen ip
+  blk @entry %s:p
+    let %z = ki0
+    let %one = ki1
+    J@l(%z)
+  blk @l %i:i
+    let %b = g%s, %i
+    let %ez = E%b, %z
+    T%ez ? @d() : @n()
+  blk @n
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @d
+    R%i
+
+fn ^app_b ipipi
+  blk @entry %dst:p %pos:i %src:p %len:i
+    let %z = ki0
+    let %one = ki1
+    J@l(%z)
+  blk @l %i:i
+    let %ok = L%i, %len
+    T+%ok ? @cp() : @d()
+  blk @cp
+    let %b = g%src, %i
+    let %di = !a%pos, %i
+    p%dst, %di, %b
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @d
+    let %res = !a%pos, %len
+    R%res
+
+fn ^app_range ipipii
+  blk @entry %dst:p %pos:i %src:p %s0:i %s1:i
+    let %len = !s%s1, %s0
+    let %sp = z%src, %s0
+    let %r = c^app_b(%dst, %pos, %sp, %len)
+    R%r
+
+fn ^app_i64 ipii
+  blk @entry %dst:p %pos:i %x:i
+    let %z = ki0
+    let %one = ki1
+    let %ten = ki10
+    let %d0 = ki48
+    let %is_z = E%x, %z
+    T%is_z ? @zero() : @nz()
+  blk @zero
+    p%dst, %pos, %d0
+    let %np = !a%pos, %one
+    R%np
+  blk @nz
+    let %tmp = Y11(%d0)
+    J@dig(%x, %z)
+  blk @dig %v:i %n:i
+    let %gt = G%v, %z
+    T+%gt ? @step() : @rev(%n, %z)
+  blk @step
+    let %rem = r%v, %ten
+    let %nv = d%v, %ten
+    let %ch = !a%rem, %d0
+    p%tmp, %n, %ch
+    let %nn = !a%n, %one
+    J@dig(%nv, %nn)
+  blk @rev %rn:i %ri:i
+    let %ok = L%ri, %rn
+    T+%ok ? @put() : @done()
+  blk @put
+    let %m1 = !s%rn, %one
+    let %si = !s%m1, %ri
+    let %cb = g%tmp, %si
+    let %di = !a%pos, %ri
+    p%dst, %di, %cb
+    let %nri = !a%ri, %one
+    J@rev(%rn, %nri)
+  blk @done
+    Y8(%tmp)
+    let %res = !a%pos, %rn
+    R%res
+
+fn ^app_pad10 ipii
+  blk @entry %dst:p %pos:i %x:i
+    let %z = ki0
+    let %one = ki1
+    let %ten = ki10
+    let %c9 = ki9
+    let %d0 = ki48
+    J@l(%c9, %x)
+  blk @l %idx:i %v:i
+    let %ok = L%idx, %z
+    T-%ok ? @done() : @step()
+  blk @step
+    let %rem = r%v, %ten
+    let %nv = d%v, %ten
+    let %ch = !a%rem, %d0
+    let %di = !a%pos, %idx
+    p%dst, %di, %ch
+    let %nidx = !s%idx, %one
+    J@l(%nidx, %nv)
+  blk @done
+    let %res = !a%pos, %ten
+    R%res
+
+# Parse "<num> 0 obj" header at i if present; returns obj_num or -1
+fn ^parse_obj_hdr ipii
+  blk @entry %buf:p %pos:i %len:i
+    let %z = ki0
+    let %one = ki1
+    let %ten = ki10
+    let %d0 = ki48
+    let %neg1 = ki-1
+    J@start()
+  blk @start
+    let %b0 = g%buf, %pos
+    let %ok0 = c^is_digit(%b0)
+    T%ok0 ? @dig(%pos, %z) : @no()
+  blk @dig %i:i %acc:i
+    let %lt = L%i, %len
+    T+%lt ? @chk_d() : @no()
+  blk @chk_d
+    let %b = g%buf, %i
+    let %isd = c^is_digit(%b)
+    T%isd ? @add_d() : @chk_tail()
+  blk @add_d
+    let %dg = !s%b, %d0
+    let %m = !m%acc, %ten
+    let %na = !a%m, %dg
+    let %ni = !a%i, %one
+    J@dig(%ni, %na)
+  blk @chk_tail
+    let %pat = ks" 0 obj"
+    let %lp = ki6
+    let %hit = c^match_at(%buf, %i, %len, %pat, %lp)
+    T%hit ? @chk_bol() : @no()
+  blk @chk_bol
+    let %is_0 = E%pos, %z
+    T%is_0 ? @yes() : @chk_prev()
+  blk @chk_prev
+    let %pm1 = !s%pos, %one
+    let %pb = g%buf, %pm1
+    let %c10 = ki10
+    let %c13 = ki13
+    let %e10 = E%pb, %c10
+    let %e13 = E%pb, %c13
+    let %ok = O%e10, %e13
+    T%ok ? @yes() : @no()
+  blk @yes
+    R%acc
+  blk @no
+    R%neg1
+
+fn ^count_pdf_pages ipi
+  blk @entry %buf:p %len:i
+    let %z = ki0
+    let %one = ki1
+    let %k5 = ki5
+    let %k11 = ki11
+    let %k115 = ki115
+    let %pat = ks"/Type /Page"
+    let %pat2 = ks"/Type/Page"
+    let %k10 = ki10
+    J@l(%z, %z)
+  blk @l %i:i %cnt:i
+    let %lt = L%i, %len
+    T+%lt ? @chk() : @done()
+  blk @chk
+    let %m1 = c^match_at(%buf, %i, %len, %pat, %k11)
+    let %m2 = c^match_at(%buf, %i, %len, %pat2, %k10)
+    let %hit = O%m1, %m2
+    T-%hit ? @chk_plural() : @adv()
+  blk @chk_plural
+    let %off = Q%m1, %k11, %k10
+    let %nxp = !a%i, %off
+    let %oob = L%nxp, %len
+    T%oob ? @chk_s() : @inc()
+  blk @chk_s
+    let %nb = g%buf, %nxp
+    let %is_s = E%nb, %k115
+    T%is_s ? @adv() : @inc()
+  blk @inc
+    let %nc = !a%cnt, %one
+    let %ni = !a%i, %k5
+    J@l(%ni, %nc)
+  blk @adv
+    let %ni2 = !a%i, %one
+    J@l(%ni2, %cnt)
+  blk @done
+    R%cnt
+
+fn ^split_pdf ipip
+  blk @entry %buf:p %len:i %out_dir:p
+    let %z = ki0
+    let %one = ki1
+    let %neg1 = ki-1
+    let %c6 = ki6
+    let %c10 = ki10
+    let %c11 = ki11
+    let %c115 = ki115
+    let %sz32k = ki32768
+    let %sz16m = ki16777216
+    let %obj_num = Y11(%sz32k)
+    let %obj_s = Y11(%sz32k)
+    let %obj_e = Y11(%sz32k)
+    let %page_nums = Y11(%sz32k)
+    let %off_map = Y11(%sz32k)
+    let %p_endobj = ks"endobj"
+    let %p_cat = ks"/Type /Catalog"
+    let %p_cat2 = ks"/Type/Catalog"
+    let %p_pgs = ks"/Type /Pages"
+    let %p_pgs2 = ks"/Type/Pages"
+    let %p_pg = ks"/Type /Page"
+    let %p_pg2 = ks"/Type/Page"
+    let %k14 = ki14
+    let %k13 = ki13
+    let %k12 = ki12
+    # Scan all indirect objects
+    J@scan(%z, %z, %z, %neg1, %neg1, %z)
+  blk @scan %pos:i %nobj:i %npg:i %cat_id:i %pgs_id:i %max_id:i
+    let %lt = L%pos, %len
+    T+%lt ? @try_obj() : @write_init()
+  blk @try_obj
+    let %onum = c^parse_obj_hdr(%buf, %pos, %len)
+    let %ok_o = G%onum, %z
+    T%ok_o ? @got_obj() : @scan_adv()
+  blk @got_obj
+    let %eo = c^find_bytes(%buf, %pos, %len, %p_endobj, %c6)
+    let %bad_e = L%eo, %z
+    T-%bad_e ? @write_init() : @save_obj()
+  blk @save_obj
+    let %oend = !a%eo, %c6
+    w%obj_num, %nobj, %onum
+    w%obj_s, %nobj, %pos
+    w%obj_e, %nobj, %oend
+    let %gt_m = G%onum, %max_id
+    let %nmax = Q%gt_m, %onum, %max_id
+    let %ic1 = c^find_bytes(%buf, %pos, %oend, %p_cat, %k14)
+    let %ic2 = c^find_bytes(%buf, %pos, %oend, %p_cat2, %k13)
+    let %is_c1 = G%ic1, %neg1
+    let %is_c2 = G%ic2, %neg1
+    let %is_cat = O%is_c1, %is_c2
+    let %ncat = Q%is_cat, %onum, %cat_id
+    let %ips1 = c^find_bytes(%buf, %pos, %oend, %p_pgs, %k12)
+    let %ips2 = c^find_bytes(%buf, %pos, %oend, %p_pgs2, %c11)
+    let %is_ps1 = G%ips1, %neg1
+    let %is_ps2 = G%ips2, %neg1
+    let %is_pgs = O%is_ps1, %is_ps2
+    let %npgs = Q%is_pgs, %onum, %pgs_id
+    let %ipg1 = c^find_bytes(%buf, %pos, %oend, %p_pg, %c11)
+    let %ipg2 = c^find_bytes(%buf, %pos, %oend, %p_pg2, %c10)
+    let %is_pg1 = G%ipg1, %neg1
+    let %is_pg2 = G%ipg2, %neg1
+    let %is_pg = O%is_pg1, %is_pg2
+    let %fq = kq0
+    let %not_pgs = E%is_pgs, %fq
+    let %is_page = A%is_pg, %not_pgs
+    let %nobj1 = !a%nobj, %one
+    T%is_page ? @add_pg() : @scan_next(%npg)
+  blk @add_pg
+    w%page_nums, %npg, %onum
+    let %npg1 = !a%npg, %one
+    J@scan_next(%npg1)
+  blk @scan_next %cur_npg:i
+    J@scan(%oend, %nobj1, %cur_npg, %ncat, %npgs, %nmax)
+  blk @scan_adv
+    let %np1 = !a%pos, %one
+    J@scan(%np1, %nobj, %npg, %cat_id, %pgs_id, %max_id)
+  blk @write_init
+    let %out = Y0(%sz16m)
+    let %path = Y11(%sz32k)
+    let %hdr = ks"%PDF-1.4\n"
+    let %lhdr = ki9
+    let %s_p1 = ks" 0 obj\n<< /Type /Pages /Kids [ "
+    let %ls_p1 = ki31
+    let %s_p2 = ks" 0 R ] /Count 1 >>\nendobj\n"
+    let %ls_p2 = ki26
+    let %s_xr = ks"xref\n0 "
+    let %ls_xr = ki7
+    let %s_x0 = ks"0000000000 65535 f \n"
+    let %ls_x0 = ki20
+    let %s_xf = ks" 00000 n \n"
+    let %ls_xf = ki10
+    let %s_tr1 = ks"trailer\n<< /Size "
+    let %ls_tr1 = ki17
+    let %s_tr2 = ks" /Root "
+    let %ls_tr2 = ki7
+    let %s_tr3 = ks" 0 R >>\nstartxref\n"
+    let %ls_tr3 = ki18
+    let %s_eof = ks"\n%%EOF\n"
+    let %ls_eof = ki7
+    let %s_nl = ks"\n"
+    let %ls_nl = ki1
+    let %s_sl = ks"/page_"
+    let %ls_sl = ki6
+    let %s_ext = ks".pdf"
+    let %ls_ext = ki4
+    let %mode_w = ks"wb"
+    let %dl = c^c_strlen(%out_dir)
+    let %sz_total = !a%max_id, %one
+    J@pg_loop(%z)
+  blk @pg_loop %pi:i
+    let %okp = L%pi, %npg
+    T+%okp ? @emit_page() : @all_done()
+  blk @emit_page
+    let %target_id = li%page_nums, %pi
+    # Clear offset map
+    J@clr_off(%z)
+  blk @clr_off %ci:i
+    let %okc = L%ci, %sz_total
+    T+%okc ? @clr_b() : @emit_hdr()
+  blk @clr_b
+    w%off_map, %ci, %z
+    let %nci = !a%ci, %one
+    J@clr_off(%nci)
+  blk @emit_hdr
+    let %op0 = c^app_b(%out, %z, %hdr, %lhdr)
+    J@obj_loop(%z, %op0)
+  blk @obj_loop %oi:i %op:i
+    let %oko = L%oi, %nobj
+    T+%oko ? @emit_obj() : @emit_xref(%op)
+  blk @emit_obj
+    let %oid = li%obj_num, %oi
+    w%off_map, %oid, %op
+    let %is_pages_obj = E%oid, %pgs_id
+    T%is_pages_obj ? @emit_pages_rewritten() : @emit_obj_raw()
+  blk @emit_pages_rewritten
+    let %r0 = c^app_i64(%out, %op, %pgs_id)
+    let %r1 = c^app_b(%out, %r0, %s_p1, %ls_p1)
+    let %r2 = c^app_i64(%out, %r1, %target_id)
+    let %r3 = c^app_b(%out, %r2, %s_p2, %ls_p2)
+    let %noi1 = !a%oi, %one
+    J@obj_loop(%noi1, %r3)
+  blk @emit_obj_raw
+    let %os = li%obj_s, %oi
+    let %oe = li%obj_e, %oi
+    let %q0 = c^app_range(%out, %op, %buf, %os, %oe)
+    let %q1 = c^app_b(%out, %q0, %s_nl, %ls_nl)
+    let %noi2 = !a%oi, %one
+    J@obj_loop(%noi2, %q1)
+  blk @emit_xref %xoff:i
+    let %x0 = c^app_b(%out, %xoff, %s_xr, %ls_xr)
+    let %x1 = c^app_i64(%out, %x0, %sz_total)
+    let %x2 = c^app_b(%out, %x1, %s_nl, %ls_nl)
+    let %x3 = c^app_b(%out, %x2, %s_x0, %ls_x0)
+    J@xr_loop(%one, %x3)
+  blk @xr_loop %xi:i %xp:i
+    let %okx = L%xi, %sz_total
+    T+%okx ? @xr_row() : @emit_trailer(%xp)
+  blk @xr_row
+    let %xo = li%off_map, %xi
+    let %xra = c^app_pad10(%out, %xp, %xo)
+    let %xrb = c^app_b(%out, %xra, %s_xf, %ls_xf)
+    let %nxi = !a%xi, %one
+    J@xr_loop(%nxi, %xrb)
+  blk @emit_trailer %tp:i
+    let %t0 = c^app_b(%out, %tp, %s_tr1, %ls_tr1)
+    let %t1 = c^app_i64(%out, %t0, %sz_total)
+    let %t2 = c^app_b(%out, %t1, %s_tr2, %ls_tr2)
+    let %t3 = c^app_i64(%out, %t2, %cat_id)
+    let %t4 = c^app_b(%out, %t3, %s_tr3, %ls_tr3)
+    let %t5 = c^app_i64(%out, %t4, %xoff)
+    let %t6 = c^app_b(%out, %t5, %s_eof, %ls_eof)
+    # Write <out_dir>/page_<pi+1>.pdf
+    let %fp0 = c^app_b(%path, %z, %out_dir, %dl)
+    let %fp1 = c^app_b(%path, %fp0, %s_sl, %ls_sl)
+    let %pnum = !a%pi, %one
+    let %fp2 = c^app_i64(%path, %fp1, %pnum)
+    let %fp3 = c^app_b(%path, %fp2, %s_ext, %ls_ext)
+    p%path, %fp3, %z
+    let %wfp = Y1(%path, %mode_w)
+    let %np2 = kp0
+    let %wbad = E%wfp, %np2
+    T-%wbad ? @pg_nxt() : @do_write()
+  blk @do_write
+    Y3(%out, %t6, %wfp)
+    Y4(%wfp)
+    J@pg_nxt()
+  blk @pg_nxt
+    let %npi = !a%pi, %one
+    J@pg_loop(%npi)
+  blk @all_done
+    Y8(%obj_num)
+    Y8(%obj_s)
+    Y8(%obj_e)
+    Y8(%page_nums)
+    Y8(%off_map)
+    Y8(%out)
+    Y8(%path)
+    R%npg
+
+fn ^print_i64 vi
+  blk @entry %x:i
+    let %cap = ki32
+    let %buf = Y0(%cap)
+    let %z = ki0
+    let %is_z = E%x, %z
+    T%is_z ? @zero() : @nz()
+  blk @zero
+    let %c48 = ki48
+    p%buf, %z, %c48
+    let %one = ki1
+    Y9(%buf, %one)
+    Y8(%buf)
+    R
+  blk @nz
+    let %k31 = ki31
+    J@loop(%x, %k31)
+  blk @loop %v:i %pos:i
+    let %gt = G%v, %z
+    T+%gt ? @step() : @emit()
+  blk @step
+    let %ten = ki10
+    let %rem = r%v, %ten
+    let %nv = d%v, %ten
+    let %z48 = ki48
+    let %ch = !a%rem, %z48
+    p%buf, %pos, %ch
+    let %m1 = ki1
+    let %npos = !s%pos, %m1
+    J@loop(%nv, %npos)
+  blk @emit
+    let %one2 = ki1
+    let %start = !a%pos, %one2
+    let %ptr = z%buf, %start
+    let %k31b = ki31
+    let %len = !s%k31b, %pos
+    Y9(%ptr, %len)
+    Y8(%buf)
+    R

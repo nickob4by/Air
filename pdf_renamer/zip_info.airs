@@ -1,0 +1,155 @@
+# Pure-Air ZIP Archive Reader (foundation for master.xlsx / PNG / PDF FlateDecode)
+# Reads local file headers (PK\x03\x04) via Y25 (u32 LE) directly — zero zlib, zero Python, zero C.
+# Usage: zip_info_air <archive.xlsx|archive.zip>
+
+fn ^main i
+  blk @entry
+    let %c0 = ki0
+    let %c1 = ki1
+    let %np = kp0
+    let %a1 = Y7(%c1)
+    let %bad = E%a1, %np
+    T-%bad ? @usage() : @open()
+  blk @usage
+    let %u = ks"usage: zip_info_air <archive.xlsx>\n"
+    let %ul = ki33
+    Y10(%u, %ul)
+    R%c1
+  blk @open
+    let %mode = ks"rb"
+    let %fp = Y1(%a1, %mode)
+    let %fb = E%fp, %np
+    T-%fb ? @err() : @read()
+  blk @err
+    let %em = ks"error: cannot open archive\n"
+    let %el = ki26
+    Y10(%em, %el)
+    R%c1
+  blk @read
+    let %cap = ki16777216
+    let %buf = Y0(%cap)
+    let %nread = Y2(%buf, %cap, %fp)
+    Y4(%fp)
+    let %n = c^list_zip(%buf, %nread)
+    let %s1 = ks"entries="
+    let %l1 = ki8
+    Y9(%s1, %l1)
+    x^print_i64(%n)
+    let %nl = ks"\n"
+    let %nll = ki1
+    Y9(%nl, %nll)
+    Y8(%buf)
+    R%c0
+
+fn ^read_u16_le ipi
+  blk @entry %buf:p %off:i
+    let %one = ki1
+    let %c256 = ki256
+    let %lo = g%buf, %off
+    let %p1 = !a%off, %one
+    let %hi = g%buf, %p1
+    let %him = !m%hi, %c256
+    let %r = !a%lo, %him
+    R%r
+
+fn ^list_zip ipi
+  blk @entry %buf:p %len:i
+    let %z = ki0
+    let %one = ki1
+    let %c8 = ki8
+    let %c18 = ki18
+    let %c22 = ki22
+    let %c26 = ki26
+    let %c28 = ki28
+    let %c30 = ki30
+    let %sig_want = ki67324752
+    let %s_tab = ks"  method="
+    let %l_tab = ki9
+    let %s_sz = ks" csize="
+    let %l_sz = ki7
+    let %s_usz = ks" usize="
+    let %l_usz = ki7
+    let %s_sp = ks" "
+    let %l_sp = ki1
+    let %s_nl = ks"\n"
+    let %l_nl = ki1
+    J@l(%z, %z)
+  blk @l %pos:i %cnt:i
+    let %end30 = !a%pos, %c30
+    let %oob = G%end30, %len
+    T-%oob ? @done() : @chk_sig()
+  blk @chk_sig
+    let %sig_u = Y25(%buf, %pos)
+    let %sig = Ci%sig_u
+    let %ok = E%sig, %sig_want
+    T+%ok ? @entry() : @done()
+  blk @entry
+    let %moff = !a%pos, %c8
+    let %method = c^read_u16_le(%buf, %moff)
+    let %coff = !a%pos, %c18
+    let %csize_u = Y25(%buf, %coff)
+    let %csize = Ci%csize_u
+    let %uoff = !a%pos, %c22
+    let %usize_u = Y25(%buf, %uoff)
+    let %usize = Ci%usize_u
+    let %noff = !a%pos, %c26
+    let %nlen = c^read_u16_le(%buf, %noff)
+    let %xoff = !a%pos, %c28
+    let %xlen = c^read_u16_le(%buf, %xoff)
+    let %nptr = z%buf, %end30
+    Y9(%s_tab, %l_tab)
+    x^print_i64(%method)
+    Y9(%s_sz, %l_sz)
+    x^print_i64(%csize)
+    Y9(%s_usz, %l_usz)
+    x^print_i64(%usize)
+    Y9(%s_sp, %l_sp)
+    Y9(%nptr, %nlen)
+    Y9(%s_nl, %l_nl)
+    let %nx0 = !a%end30, %nlen
+    let %nx1 = !a%nx0, %xlen
+    let %npos = !a%nx1, %csize
+    let %nc = !a%cnt, %one
+    J@l(%npos, %nc)
+  blk @done
+    R%cnt
+
+fn ^print_i64 vi
+  blk @entry %x:i
+    let %cap = ki32
+    let %buf = Y0(%cap)
+    let %z = ki0
+    let %is_z = E%x, %z
+    T%is_z ? @zero() : @nz()
+  blk @zero
+    let %c48 = ki48
+    p%buf, %z, %c48
+    let %one = ki1
+    Y9(%buf, %one)
+    Y8(%buf)
+    R
+  blk @nz
+    let %k31 = ki31
+    J@loop(%x, %k31)
+  blk @loop %v:i %pos:i
+    let %gt = G%v, %z
+    T+%gt ? @step() : @emit()
+  blk @step
+    let %ten = ki10
+    let %rem = r%v, %ten
+    let %nv = d%v, %ten
+    let %z48 = ki48
+    let %ch = !a%rem, %z48
+    p%buf, %pos, %ch
+    let %m1 = ki1
+    let %npos = !s%pos, %m1
+    J@loop(%nv, %npos)
+  blk @emit
+    let %one2 = ki1
+    let %start = !a%pos, %one2
+    let %ptr = z%buf, %start
+    let %k31b = ki31
+    let %len = !s%k31b, %pos
+    Y9(%ptr, %len)
+    Y8(%buf)
+    R

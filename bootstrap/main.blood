@@ -137,7 +137,7 @@ priv fn format_val(v: Val) -> str {
     }
 }
 
-priv fn clang_build(ll_path: str, out_path: str, link_os: bool) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+priv fn clang_build(ll_path: str, out_path: str, _link_os: bool) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let cmd = std.sys.command("clang")
     cmd.args.push("-O3")
     cmd.args.push("-march=native")
@@ -146,7 +146,6 @@ priv fn clang_build(ll_path: str, out_path: str, link_os: bool) needs { std.sys.
     cmd.args.push("-ffunction-sections")
     cmd.args.push("-fdata-sections")
     cmd.args.push("-Wl,--gc-sections")
-    cmd.args.push("-Wl,--file-alignment,512")
     cmd.args.push("-mllvm")
     cmd.args.push("-align-all-functions=6")
     cmd.args.push("-mllvm")
@@ -154,10 +153,7 @@ priv fn clang_build(ll_path: str, out_path: str, link_os: bool) needs { std.sys.
     cmd.args.push("-x")
     cmd.args.push("ir")
     cmd.args.push(ll_path.clone())
-    if link_os {
-        cmd.args.push("-lws2_32")
-        cmd.args.push("-lshell32")
-    }
+    cmd.args.push("-lm")
     cmd.args.push("-o")
     cmd.args.push(out_path.clone())
     let _ = std.sys.Process.run(cmd)?
@@ -235,7 +231,7 @@ pub fn run_cli(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Pro
     if verb == "build" {
         let fast = false
         let guard = false
-        let out_path = "a.exe"
+        let out_path = "a.out"
         let in_paths: Vec<str> = []
         let ai: u64 = 1
         while ai < args.len() {
@@ -301,7 +297,7 @@ pub fn run_cli(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Pro
         let ll = emit_llvm(m, v, true)?
         let link_os = has_os_intrinsics(m)
         let ll_path = "${path}.tmp.ll"
-        let exe_path = "${path}.tmp.exe"
+        let exe_path = "${path}.tmp.out"
         std.sys.write_text(ll_path, ll)?
         clang_build(ll_path, exe_path, link_os)?
         let cmd = std.sys.command(exe_path)

@@ -1,0 +1,167 @@
+# Air OCR — Stage 1b: Pure-Air AVX2 FMA (v4f64) GEMM kernel benchmark
+# Uses Y29 (splat), Y31 (unaligned load v4f64), Y37 (vfma), Y36 (hsum) — zero Clang C, zero FFI.
+# Args: none -> runs 64x192x192 GEMM 20 times and prints deterministic checksum + ms (Y38).
+
+fn ^main i
+  blk @entry
+    let %m = ki64
+    let %k = ki192
+    let %n = ki192
+    let %iters = ki20
+    let %z = ki0
+    let %one = ki1
+    let %eight = ki8
+    let %mk = !m%m, %k
+    let %kn = !m%k, %n
+    let %mn = !m%m, %n
+    let %sa = !m%mk, %eight
+    let %sb = !m%kn, %eight
+    let %sc = !m%mn, %eight
+    let %a = Y0(%sa)
+    let %b = Y0(%sb)
+    let %c = Y0(%sc)
+    let %f0 = kf0.0
+    let %fa = kf0.001
+    let %fb = kf0.002
+    x^fill_f64(%a, %mk, %fa)
+    x^fill_f64(%b, %kn, %fb)
+    let %t0 = Y38()
+    J@rep(%z, %f0)
+  blk @rep %it:i %chk:f
+    let %lt = L%it, %iters
+    T+%lt ? @rep_body() : @done()
+  blk @rep_body
+    let %s = c^gemm_avx2(%a, %b, %c, %m, %k, %n)
+    let %nchk = a%chk, %s
+    let %nit = !a%it, %one
+    J@rep(%nit, %nchk)
+  blk @done
+    let %t1 = Y38()
+    let %dt_ns = !s%t1, %t0
+    let %c1m = ki1000000
+    let %dt_ms = d%dt_ns, %c1m
+    let %ci = Ci%chk
+    let %s1 = ks"gemm 64x192x192 x20 checksum="
+    let %l1 = ki29
+    Y9(%s1, %l1)
+    x^print_i64(%ci)
+    let %s2 = ks" time="
+    let %l2 = ki6
+    Y9(%s2, %l2)
+    x^print_i64(%dt_ms)
+    let %s3 = ks"ms\n"
+    let %l3 = ki3
+    Y9(%s3, %l3)
+    Y8(%a)
+    Y8(%b)
+    Y8(%c)
+    R%z
+
+fn ^fill_f64 vPif
+  blk @entry %p:p %len:i %scale:f
+    let %z = ki0
+    let %one = ki1
+    let %m63 = ki63
+    let %onef = kf1.0
+    J@loop(%z)
+  blk @loop %i:i
+    let %lt = L%i, %len
+    T+%lt ? @step() : @done()
+  blk @step
+    let %im = A%i, %m63
+    let %imf = Cf%im
+    let %v0 = a%imf, %onef
+    let %v = !m%v0, %scale
+    w%p, %i, %v
+    let %ni = !a%i, %one
+    J@loop(%ni)
+  blk @done
+    R
+
+fn ^gemm_avx2 fPPPiii
+  blk @entry %a:p %b:p %c:p %m:i %k:i %n:i
+    let %z = ki0
+    let %one = ki1
+    let %four = ki4
+    let %eight = ki8
+    let %f0 = kf0.0
+    J@row(%z, %f0)
+  blk @row %i:i %sum:f
+    let %rlt = L%i, %m
+    T+%rlt ? @col_init() : @done()
+  blk @col_init
+    let %ik = !m%i, %k
+    let %in = !m%i, %n
+    J@col(%z, %sum)
+  blk @col %j:i %csum:f
+    let %clt = L%j, %n
+    T+%clt ? @dot_init() : @row_next()
+  blk @dot_init
+    let %vd0 = Y29(%f0)
+    J@dot(%z, %vd0)
+  blk @dot %kk:i %vacc:D
+    let %klt = L%kk, %k
+    T+%klt ? @dot_step() : @dot_done()
+  blk @dot_step
+    let %a_idx = !a%ik, %kk
+    let %av = lf%a, %a_idx
+    let %va = Y29(%av)
+    let %kn_base = !m%kk, %n
+    let %b_idx = !a%kn_base, %j
+    let %b_off = !m%b_idx, %eight
+    let %vb = Y31(%b, %b_off)
+    let %nv = Y37(%va, %vb, %vacc)
+    let %nkk = !a%kk, %one
+    J@dot(%nkk, %nv)
+  blk @dot_done
+    let %h = Y36(%vacc)
+    let %c_idx = !a%in, %j
+    w%c, %c_idx, %h
+    let %ncsum = !a%csum, %h
+    let %nj = !a%j, %four
+    J@col(%nj, %ncsum)
+  blk @row_next
+    let %ni = !a%i, %one
+    J@row(%ni, %csum)
+  blk @done
+    R%sum
+
+fn ^print_i64 vi
+  blk @entry %x:i
+    let %cap = ki32
+    let %buf = Y0(%cap)
+    let %z = ki0
+    let %is_z = E%x, %z
+    T%is_z ? @zero() : @nz()
+  blk @zero
+    let %c48 = ki48
+    p%buf, %z, %c48
+    let %one = ki1
+    Y9(%buf, %one)
+    Y8(%buf)
+    R
+  blk @nz
+    let %k31 = ki31
+    J@loop(%x, %k31)
+  blk @loop %v:i %pos:i
+    let %gt = G%v, %z
+    T+%gt ? @step() : @emit()
+  blk @step
+    let %ten = ki10
+    let %rem = r%v, %ten
+    let %nv = d%v, %ten
+    let %z48 = ki48
+    let %ch = !a%rem, %z48
+    p%buf, %pos, %ch
+    let %m1 = ki1
+    let %npos = !s%pos, %m1
+    J@loop(%nv, %npos)
+  blk @emit
+    let %one2 = ki1
+    let %start = !a%pos, %one2
+    let %ptr = z%buf, %start
+    let %k31b = ki31
+    let %len = !s%k31b, %pos
+    Y9(%ptr, %len)
+    Y8(%buf)
+    R

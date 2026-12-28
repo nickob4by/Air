@@ -11,3 +11,17 @@ examples/fast/
 *.ll
 *.s
 /air
+/air_boot
+/air_wasm
+/airv
+/air_asm_bin
+/air_ocr/air_bocr
+/air_ocr/air_ocr_page
+/air_ocr/air_ppocr
+/air_ocr/air_ppocr_f32
+/air_ocr/gemm_bench
+/air_ocr/gemm_f32_bench
+/pdf_renamer/pdf_renamer_air
+/pdf_renamer/pdf_split_air
+/pdf_renamer/xlsx_dump_air
+/pdf_renamer/zip_info_air

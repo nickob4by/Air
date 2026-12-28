@@ -1,0 +1,2499 @@
+# Pure-Air PDF-Renamer Core + HTTP Server
+# Ports: billing_period.py, matcher.py, page_verdict.py, renamer.py, config.py, app.py HTTP/static layer
+# Uses POSIX intrinsics: Y1-Y4 (file), Y44-Y47 (FS/stat/mkdir/rename), Y48-Y52 (TCP HTTP), Y54 (epoch_s)
+#
+# Usage:
+#   pdf_renamer_air <master.tsv> <billing_periods.txt> <port>
+#   pdf_renamer_air <master.tsv> <billing_periods.txt> --match <name> <cents>
+
+fn ^main i
+  blk @entry
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %c8 = ki8
+    let %np = kp0
+    let %a1 = Y7(%c1)
+    let %a2 = Y7(%c2)
+    let %a3 = Y7(%c3)
+    let %b1 = E%a1, %np
+    let %b2 = E%a2, %np
+    let %b3 = E%a3, %np
+    let %b12 = O%b1, %b2
+    let %bad = O%b12, %b3
+    T-%bad ? @usage() : @load()
+  blk @usage
+    let %u = ks"usage: pdf_renamer_air <master.tsv> <billing_periods.txt> <port|--match name cents>\n"
+    let %ul = ki82
+    Y10(%u, %ul)
+    R%c1
+  blk @load
+    let %mlen_p = Y11(%c8)
+    let %plen_p = Y11(%c8)
+    let %mv = c^read_master(%a1, %mlen_p)
+    let %mlen = li%mlen_p, %c0
+    let %pv = c^read_file(%a2, %plen_p)
+    let %plen = li%plen_p, %c0
+    let %m_bad = E%mv, %np
+    T-%m_bad ? @err_load() : @init_tables()
+  blk @err_load
+    let %em = ks"error: cannot read master.tsv\n"
+    let %el = ki29
+    Y10(%em, %el)
+    R%c1
+  blk @init_tables
+    let %sz8k = ki8192
+    let %sz16k = ki16384
+    let %sz4k = ki4096
+    let %s0 = Y11(%sz8k)
+    let %s1 = Y11(%sz8k)
+    let %n0 = Y11(%sz8k)
+    let %n1 = Y11(%sz8k)
+    let %b0 = Y11(%sz8k)
+    let %b1 = Y11(%sz8k)
+    let %cc0 = Y11(%sz8k)
+    let %cc1 = Y11(%sz8k)
+    let %cents = Y11(%sz8k)
+    let %head = Y11(%sz16k)
+    let %next = Y11(%sz8k)
+    let %nr = c^parse_master(%mv, %mlen, %s0, %s1, %n0, %n1, %b0, %b1, %cc0, %cc1, %cents, %head, %next)
+    let %bp_k0 = Y11(%sz8k)
+    let %bp_k1 = Y11(%sz8k)
+    let %bp_v0 = Y11(%sz8k)
+    let %bp_v1 = Y11(%sz8k)
+    let %nbp = c^parse_billing_periods(%pv, %plen, %bp_k0, %bp_k1, %bp_v0, %bp_v1)
+    let %cand = Y11(%sz4k)
+    let %dp = Y11(%sz16k)
+    let %cstr = Y11(%sz4k)
+    # Check if --match mode
+    let %mflag = ks"--match"
+    let %is_cli = c^str_eq(%a3, %mflag)
+    T%is_cli ? @cli_match() : @chk_ocr_flag()
+  blk @chk_ocr_flag
+    let %oflag = ks"--ocr"
+    let %is_ocr = c^str_eq(%a3, %oflag)
+    T%is_ocr ? @cli_ocr() : @chk_batch_flag()
+  blk @chk_batch_flag
+    let %bflag = ks"--batch"
+    let %is_bat = c^str_eq(%a3, %bflag)
+    T%is_bat ? @cli_batch() : @serve()
+  blk @cli_batch
+    let %c4b = ki4
+    let %c5b = ki5
+    let %in_dir = Y7(%c4b)
+    let %out_dir = Y7(%c5b)
+    let %_br = c^run_batch_dir(%in_dir, %out_dir, %mv, %nr, %s0, %s1, %n0, %n1, %b0, %b1, %cc0, %cc1, %cents, %head, %next, %pv, %nbp, %bp_k0, %bp_k1, %bp_v0, %bp_v1, %cand, %dp)
+    R%c0
+  blk @cli_ocr
+    let %c4o = ki4
+    let %pgm = Y7(%c4o)
+    let %ob_o = Y11(%sz4k)
+    let %ol_o = c^ocr_and_match_json(%pgm, %mv, %nr, %s0, %s1, %n0, %n1, %b0, %b1, %cc0, %cc1, %cents, %head, %next, %pv, %nbp, %bp_k0, %bp_k1, %bp_v0, %bp_v1, %cand, %dp, %ob_o)
+    Y9(%ob_o, %ol_o)
+    let %nlo = ks"\n"
+    let %nllo = ki1
+    Y9(%nlo, %nllo)
+    R%c0
+  blk @cli_match
+    let %c4 = ki4
+    let %c5 = ki5
+    let %qname = Y7(%c4)
+    let %qamt_s = Y7(%c5)
+    let %qnlen = c^c_strlen(%qname)
+    let %qalen = c^c_strlen(%qamt_s)
+    let %qcents = c^parse_i64(%qamt_s, %c0, %qalen)
+    let %out_buf = Y11(%sz4k)
+    let %olen = c^verdict_json(%qname, %qnlen, %qamt_s, %qalen, %qcents, %mv, %nr, %s0, %s1, %n0, %n1, %b0, %b1, %cc0, %cc1, %cents, %head, %next, %pv, %nbp, %bp_k0, %bp_k1, %bp_v0, %bp_v1, %cand, %dp, %out_buf)
+    Y9(%out_buf, %olen)
+    let %nl = ks"\n"
+    let %nll = ki1
+    Y9(%nl, %nll)
+    R%c0
+  blk @serve
+    let %plen_a3 = c^c_strlen(%a3)
+    let %port = c^parse_i64(%a3, %c0, %plen_a3)
+    let %host = ks"127.0.0.1"
+    let %lfd = Y48(%host, %port)
+    let %neg1 = ki-1
+    let %lbad = L%lfd, %c0
+    T-%lbad ? @err_bind() : @ready()
+  blk @err_bind
+    let %eb = ks"error: failed to bind TCP port\n"
+    let %ebl = ki32
+    Y10(%eb, %ebl)
+    R%c1
+  blk @ready
+    let %sm1 = ks"pdf_renamer_air listening on http://127.0.0.1:"
+    let %lm1 = ki44
+    Y9(%sm1, %lm1)
+    x^print_i64(%port)
+    let %sm2 = ks" (records="
+    let %lm2 = ki10
+    Y9(%sm2, %lm2)
+    x^print_i64(%nr)
+    let %sm3 = ks", periods="
+    let %lm3 = ki10
+    Y9(%sm3, %lm3)
+    x^print_i64(%nbp)
+    let %sm4 = ks")\n"
+    let %lm4 = ki2
+    Y9(%sm4, %lm4)
+    let %sz64k = ki65536
+    let %sz1m = ki1048576
+    let %req = Y11(%sz1m)
+    let %resp = Y11(%sz64k)
+    J@accept_loop()
+  blk @accept_loop
+    let %cfd = Y49(%lfd)
+    let %cbad = L%cfd, %c0
+    T-%cbad ? @accept_loop() : @handle()
+  blk @handle
+    let %c1m_m1 = ki1048575
+    let %nreq = Y50(%cfd, %req, %c1m_m1)
+    let %has_r = G%nreq, %c0
+    T+%has_r ? @dispatch() : @close_c()
+  blk @dispatch
+    p%req, %nreq, %c0
+    x^handle_http(%cfd, %req, %nreq, %resp, %mv, %nr, %s0, %s1, %n0, %n1, %b0, %b1, %cc0, %cc1, %cents, %head, %next, %pv, %nbp, %bp_k0, %bp_k1, %bp_v0, %bp_v1, %cand, %dp)
+    J@close_c()
+  blk @close_c
+    Y52(%cfd)
+    J@accept_loop()
+
+# ---- Helpers ----
+
+fn ^read_master ppp
+  blk @entry %path:p %out_len:p
+    let %z = ki0
+    let %c5 = ki5
+    let %len = c^c_strlen(%path)
+    let %short = L%len, %c5
+    T%short ? @raw() : @chk_ext()
+  blk @chk_ext
+    let %off = !s%len, %c5
+    let %ext = ks".xlsx"
+    let %is_x = c^starts_with_p(%path, %off, %ext, %c5)
+    T%is_x ? @via_xlsx() : @raw()
+  blk @via_xlsx
+    let %sz4k = ki4096
+    let %cmd = Y11(%sz4k)
+    let %p0 = ks"/home/nickopgs/Projects/Air/pdf_renamer/xlsx_dump_air \""
+    let %lp0 = ki55
+    let %q0 = c^append_bytes(%cmd, %z, %p0, %lp0)
+    let %q1 = c^append_bytes(%cmd, %q0, %path, %len)
+    let %p1 = ks"\" --norm"
+    let %lp1 = ki8
+    let %q2 = c^append_bytes(%cmd, %q1, %p1, %lp1)
+    p%cmd, %q2, %z
+    let %fp = Y39(%cmd)
+    Y8(%cmd)
+    let %np = kp0
+    let %bad = E%fp, %np
+    T-%bad ? @fail() : @read_p()
+  blk @fail
+    w%out_len, %z, %z
+    R%np
+  blk @read_p
+    let %cap = ki4194304
+    let %buf = Y0(%cap)
+    let %nr = Y2(%buf, %cap, %fp)
+    Y40(%fp)
+    p%buf, %nr, %z
+    w%out_len, %z, %nr
+    R%buf
+  blk @raw
+    let %rb = c^read_file(%path, %out_len)
+    R%rb
+
+fn ^read_file ppp
+  blk @entry %path:p %out_len:p
+    let %mode = ks"rb"
+    let %fp = Y1(%path, %mode)
+    let %np = kp0
+    let %bad = E%fp, %np
+    T-%bad ? @fail() : @ok()
+  blk @fail
+    let %z = ki0
+    w%out_len, %z, %z
+    R%np
+  blk @ok
+    let %cap = ki4194304
+    let %buf = Y0(%cap)
+    let %nr = Y2(%buf, %cap, %fp)
+    Y4(%fp)
+    let %z0 = ki0
+    p%buf, %nr, %z0
+    w%out_len, %z0, %nr
+    R%buf
+
+fn ^c_strlen ip
+  blk @entry %s:p
+    let %z = ki0
+    let %one = ki1
+    J@l(%z)
+  blk @l %i:i
+    let %b = g%s, %i
+    let %ez = E%b, %z
+    T%ez ? @d() : @n()
+  blk @n
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @d
+    R%i
+
+fn ^str_eq qpp
+  blk @entry %a:p %b:p
+    let %z = ki0
+    let %one = ki1
+    J@l(%z)
+  blk @l %i:i
+    let %ca = g%a, %i
+    let %cb = g%b, %i
+    let %eq = E%ca, %cb
+    T%eq ? @same() : @no()
+  blk @same
+    let %ez = E%ca, %z
+    T%ez ? @yes() : @nxt()
+  blk @nxt
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @yes
+    let %t = kq1
+    R%t
+  blk @no
+    let %f = kq0
+    R%f
+
+fn ^starts_with_p qpiPi
+  blk @entry %hay:p %h0:i %needle:p %nlen:i
+    let %z = ki0
+    let %one = ki1
+    J@l(%z)
+  blk @l %i:i
+    let %lt = L%i, %nlen
+    T+%lt ? @cmp() : @yes()
+  blk @cmp
+    let %hi = !a%h0, %i
+    let %a = g%hay, %hi
+    let %b = g%needle, %i
+    let %eq = E%a, %b
+    T+%eq ? @nxt() : @no()
+  blk @nxt
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @yes
+    let %t = kq1
+    R%t
+  blk @no
+    let %f = kq0
+    R%f
+
+fn ^starts_with qPiiPi
+  blk @entry %hay:p %h0:i %h1:i %needle:p %nlen:i
+    let %hlen = !s%h1, %h0
+    let %short = L%hlen, %nlen
+    T-%short ? @no() : @go()
+  blk @no
+    let %zf = kq0
+    R%zf
+  blk @go
+    let %z = ki0
+    let %one = ki1
+    J@loop(%z)
+  blk @loop %i:i
+    let %lt = L%i, %nlen
+    T+%lt ? @cmp() : @yes()
+  blk @cmp
+    let %hi = !a%h0, %i
+    let %ch = g%hay, %hi
+    let %cn = g%needle, %i
+    let %eq = E%ch, %cn
+    T+%eq ? @next() : @no()
+  blk @next
+    let %ni = !a%i, %one
+    J@loop(%ni)
+  blk @yes
+    let %zt = kq1
+    R%zt
+
+fn ^range_eq qpiipii
+  blk @entry %a:p %a0:i %a1:i %b:p %b0:i %b1:i
+    let %la = !s%a1, %a0
+    let %lb = !s%b1, %b0
+    let %eq = E%la, %lb
+    T%eq ? @go() : @no()
+  blk @go
+    let %z = ki0
+    let %one = ki1
+    J@l(%z)
+  blk @l %i:i
+    let %lt = L%i, %la
+    T+%lt ? @cmp() : @yes()
+  blk @cmp
+    let %ai = !a%a0, %i
+    let %bi = !a%b0, %i
+    let %ca = g%a, %ai
+    let %cb = g%b, %bi
+    let %ceq = E%ca, %cb
+    T+%ceq ? @nxt() : @no()
+  blk @nxt
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @yes
+    let %t = kq1
+    R%t
+  blk @no
+    let %f = kq0
+    R%f
+
+fn ^find_ch ipiii
+  blk @entry %buf:p %pos:i %end:i %ch:i
+    let %one = ki1
+    J@l(%pos)
+  blk @l %i:i
+    let %lt = L%i, %end
+    T+%lt ? @chk() : @done()
+  blk @chk
+    let %b = g%buf, %i
+    let %eq = E%b, %ch
+    T+%eq ? @done() : @nxt()
+  blk @nxt
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @done
+    R%i
+
+fn ^parse_i64 ipii
+  blk @entry %buf:p %pos:i %end:i
+    let %z = ki0
+    let %one = ki1
+    let %d0 = ki48
+    let %d9 = ki57
+    let %ten = ki10
+    J@l(%pos, %z)
+  blk @l %i:i %acc:i
+    let %lt = L%i, %end
+    T+%lt ? @b() : @done()
+  blk @b
+    let %ch = g%buf, %i
+    let %lo = L%ch, %d0
+    let %hi = G%ch, %d9
+    let %bad = O%lo, %hi
+    T%bad ? @done() : @s()
+  blk @s
+    let %dig = !s%ch, %d0
+    let %m = !m%acc, %ten
+    let %na = !a%m, %dig
+    let %ni = !a%i, %one
+    J@l(%ni, %na)
+  blk @done
+    R%acc
+
+fn ^append_bytes ipipi
+  blk @entry %dst:p %pos:i %src:p %len:i
+    let %z = ki0
+    let %one = ki1
+    J@l(%z)
+  blk @l %i:i
+    let %lt = L%i, %len
+    T+%lt ? @s() : @d()
+  blk @s
+    let %b = g%src, %i
+    let %di = !a%pos, %i
+    p%dst, %di, %b
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @d
+    let %res = !a%pos, %len
+    R%res
+
+fn ^append_range ipipii
+  blk @entry %dst:p %pos:i %src:p %s0:i %s1:i
+    let %len = !s%s1, %s0
+    let %sp = z%src, %s0
+    let %r = c^append_bytes(%dst, %pos, %sp, %len)
+    R%r
+
+fn ^append_i64 ipii
+  blk @entry %dst:p %pos:i %x:i
+    let %z = ki0
+    let %one = ki1
+    let %c48 = ki48
+    let %is_z = E%x, %z
+    T%is_z ? @zero() : @nz()
+  blk @zero
+    p%dst, %pos, %c48
+    let %r = !a%pos, %one
+    R%r
+  blk @nz
+    let %cap = ki32
+    let %tmp = Y0(%cap)
+    let %k31 = ki31
+    J@l(%x, %k31)
+  blk @l %v:i %ti:i
+    let %gt = G%v, %z
+    T+%gt ? @s() : @cp()
+  blk @s
+    let %ten = ki10
+    let %rem = r%v, %ten
+    let %nv = d%v, %ten
+    let %ch = !a%rem, %c48
+    p%tmp, %ti, %ch
+    let %nti = !s%ti, %one
+    J@l(%nv, %nti)
+  blk @cp
+    let %st = !a%ti, %one
+    let %k31b = ki31
+    let %len = !s%k31b, %ti
+    let %tp = z%tmp, %st
+    let %out = c^append_bytes(%dst, %pos, %tp, %len)
+    Y8(%tmp)
+    R%out
+
+fn ^print_i64 vi
+  blk @entry %x:i
+    let %cap = ki32
+    let %buf = Y0(%cap)
+    let %z = ki0
+    let %n = c^append_i64(%buf, %z, %x)
+    Y9(%buf, %n)
+    Y8(%buf)
+    R
+
+# Append YYYYMMDD from Y54() Unix epoch seconds (Howard Hinnant civil_from_days algorithm)
+fn ^append_today_yyyymmdd ipi
+  blk @entry %dst:p %pos:i
+    let %ep = Y54()
+    let %c86400 = ki86400
+    let %days = d%ep, %c86400
+    let %c719468 = ki719468
+    let %zz = !a%days, %c719468
+    let %c146097 = ki146097
+    let %era = d%zz, %c146097
+    let %em = !m%era, %c146097
+    let %doe = !s%zz, %em
+    let %c1460 = ki1460
+    let %c36524 = ki36524
+    let %c146096 = ki146096
+    let %t1 = d%doe, %c1460
+    let %t2 = d%doe, %c36524
+    let %t3 = d%doe, %c146096
+    let %y0 = !s%doe, %t1
+    let %y1 = !a%y0, %t2
+    let %y2 = !s%y1, %t3
+    let %c365 = ki365
+    let %yoe = d%y2, %c365
+    let %c400 = ki400
+    let %e400 = !m%era, %c400
+    let %yr0 = !a%yoe, %e400
+    let %c4 = ki4
+    let %c100 = ki100
+    let %yo1 = !m%c365, %yoe
+    let %yo2 = d%yoe, %c4
+    let %yo3 = d%yoe, %c100
+    let %yo4 = !a%yo1, %yo2
+    let %yo5 = !s%yo4, %yo3
+    let %doy = !s%doe, %yo5
+    let %c5 = ki5
+    let %c2 = ki2
+    let %c153 = ki153
+    let %mp0 = !m%c5, %doy
+    let %mp1 = !a%mp0, %c2
+    let %mp = d%mp1, %c153
+    let %md0 = !m%c153, %mp
+    let %md1 = !a%md0, %c2
+    let %md2 = d%md1, %c5
+    let %md3 = !s%doy, %md2
+    let %c1 = ki1
+    let %day = !a%md3, %c1
+    let %c10 = ki10
+    let %c3 = ki3
+    let %c9 = ki9
+    let %lt10 = L%mp, %c10
+    let %m3 = !a%mp, %c3
+    let %mm9 = !s%mp, %c9
+    let %mon = Q%lt10, %m3, %mm9
+    let %m12 = L%mon, %c3
+    let %yr_p = !a%yr0, %c1
+    let %yr = Q%m12, %yr_p, %yr0
+    let %c48 = ki48
+    let %p0 = c^append_i64(%dst, %pos, %yr)
+    let %mlt = L%mon, %c10
+    T%mlt ? @pad_m() : @no_pm(%p0)
+  blk @pad_m
+    p%dst, %p0, %c48
+    let %p0p = !a%p0, %c1
+    J@no_pm(%p0p)
+  blk @no_pm %pm:i
+    let %p1 = c^append_i64(%dst, %pm, %mon)
+    let %dlt = L%day, %c10
+    T%dlt ? @pad_d() : @no_pd(%p1)
+  blk @pad_d
+    p%dst, %p1, %c48
+    let %p1p = !a%p1, %c1
+    J@no_pd(%p1p)
+  blk @no_pd %pd:i
+    let %p2 = c^append_i64(%dst, %pd, %day)
+    R%p2
+
+# ---- billing_period.py port ----
+# Parses lines like: SI_DASURECO__0055978_0426_2026  or  0044866_0825
+# Stores (key_start, key_end) -> (val_start, val_end) in parallel arrays.
+fn ^parse_billing_periods ipipppp
+  blk @entry %pv:p %plen:i %k0:p %k1:p %v0:p %v1:p
+    let %z = ki0
+    let %one = ki1
+    let %nl = ki10
+    let %cr = ki13
+    let %us = ki95
+    let %hash = ki35
+    let %sp = ki32
+    let %pref = ks"SI_DASURECO_"
+    let %pref_l = ki12
+    J@loop(%z, %z)
+  blk @loop %pos:i %cnt:i
+    let %lt = L%pos, %plen
+    T+%lt ? @line() : @done()
+  blk @line
+    let %end = c^find_ch(%pv, %pos, %plen, %nl)
+    let %lend = c^find_ch(%pv, %pos, %end, %cr)
+    let %has = G%lend, %pos
+    T%has ? @chk_cmt() : @skip()
+  blk @chk_cmt
+    let %fb = g%pv, %pos
+    let %is_h = E%fb, %hash
+    T%is_h ? @skip() : @strip_pref()
+  blk @strip_pref
+    let %has_p = c^starts_with_p(%pv, %pos, %pref, %pref_l)
+    let %ap = !a%pos, %pref_l
+    let %p0 = Q%has_p, %ap, %pos
+    J@skip_us(%p0)
+  blk @skip_us %u:i
+    let %ult = L%u, %lend
+    T+%ult ? @chk_us() : @skip()
+  blk @chk_us
+    let %cb = g%pv, %u
+    let %iu = E%cb, %us
+    let %isp = E%cb, %sp
+    let %sk = O%iu, %isp
+    T%sk ? @adv_us() : @read_key()
+  blk @adv_us
+    let %nu = !a%u, %one
+    J@skip_us(%nu)
+  blk @read_key
+    let %k_end = c^find_ch(%pv, %u, %lend, %us)
+    let %no_sep = E%k_end, %lend
+    T%no_sep ? @skip() : @read_val()
+  blk @read_val
+    let %v_st = !a%k_end, %one
+    let %v_end = c^find_ch(%pv, %v_st, %lend, %us)
+    let %has_v = G%v_end, %v_st
+    T%has_v ? @save() : @skip()
+  blk @save
+    w%k0, %cnt, %u
+    w%k1, %cnt, %k_end
+    w%v0, %cnt, %v_st
+    w%v1, %cnt, %v_end
+    let %nc = !a%cnt, %one
+    let %np = !a%end, %one
+    J@loop(%np, %nc)
+  blk @skip
+    let %sp2 = !a%end, %one
+    J@loop(%sp2, %cnt)
+  blk @done
+    R%cnt
+
+fn ^lookup_period ipipiipppp
+  blk @entry %pv:p %nbp:i %key_buf:p %ks:i %ke:i %k0:p %k1:p %v0:p %v1:p
+    let %z = ki0
+    let %one = ki1
+    let %neg1 = ki-1
+    J@l(%z)
+  blk @l %i:i
+    let %lt = L%i, %nbp
+    T+%lt ? @chk() : @miss()
+  blk @chk
+    let %a0 = li%k0, %i
+    let %a1 = li%k1, %i
+    let %eq = c^range_eq(%pv, %a0, %a1, %key_buf, %ks, %ke)
+    T%eq ? @hit() : @nxt()
+  blk @hit
+    R%i
+  blk @nxt
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @miss
+    R%neg1
+
+# ---- matcher.py port (O(1) hash index + exact parity) ----
+
+fn ^is_sep qi
+  blk @entry %b:i
+    let %k1 = ki46
+    let %e1 = E%b, %k1
+    let %k2 = ki44
+    let %e2 = E%b, %k2
+    let %o1 = O%e1, %e2
+    let %k3 = ki58
+    let %e3 = E%b, %k3
+    let %o2 = O%o1, %e3
+    let %k4 = ki59
+    let %e4 = E%b, %k4
+    let %o3 = O%o2, %e4
+    let %k5 = ki40
+    let %e5 = E%b, %k5
+    let %o4 = O%o3, %e5
+    let %k6 = ki41
+    let %e6 = E%b, %k6
+    let %o5 = O%o4, %e6
+    let %k7 = ki45
+    let %e7 = E%b, %k7
+    let %o6 = O%o5, %e7
+    let %k8 = ki32
+    let %e8 = E%b, %k8
+    let %o7 = O%o6, %e8
+    let %k9 = ki9
+    let %e9 = E%b, %k9
+    let %o8 = O%o7, %e9
+    let %k10 = ki13
+    let %e10 = E%b, %k10
+    let %o9 = O%o8, %e10
+    let %k11 = ki10
+    let %e11 = E%b, %k11
+    let %o10 = O%o9, %e11
+    R%o10
+
+fn ^normalize iPiiP
+  blk @entry %src:p %s0:i %s1:i %dst:p
+    let %z = ki0
+    let %t = kq1
+    let %f = kq0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %sp = ki32
+    J@loop(%s0, %z, %t)
+  blk @loop %i:i %o:i %prev_sp:q
+    let %lt = L%i, %s1
+    T+%lt ? @chk_utf8() : @trim()
+  blk @chk_utf8
+    let %b = g%src, %i
+    let %e2 = ki226
+    let %is_e2 = E%b, %e2
+    T-%is_e2 ? @chk_len() : @chk_sep()
+  blk @chk_len
+    let %i2 = !a%i, %two
+    let %ok_len = L%i2, %s1
+    T%ok_len ? @chk_dash() : @chk_sep()
+  blk @chk_dash
+    let %i1 = !a%i, %one
+    let %b1 = g%src, %i1
+    let %i2b = !a%i, %two
+    let %b2 = g%src, %i2b
+    let %k80 = ki128
+    let %e80 = E%b1, %k80
+    let %k93 = ki147
+    let %e93 = E%b2, %k93
+    let %k94 = ki148
+    let %e94 = E%b2, %k94
+    let %o93 = O%e93, %e94
+    let %m1 = A%e80, %o93
+    let %k88 = ki136
+    let %e88 = E%b1, %k88
+    let %k92 = ki146
+    let %e92 = E%b2, %k92
+    let %m2 = A%e88, %e92
+    let %is_dash = O%m1, %m2
+    T%is_dash ? @dash_sp() : @chk_sep()
+  blk @dash_sp
+    T%prev_sp ? @dash_skip() : @dash_emit()
+  blk @dash_emit
+    p%dst, %o, %sp
+    let %no = !a%o, %one
+    let %ni = !a%i, %three
+    J@loop(%ni, %no, %t)
+  blk @dash_skip
+    let %ni2 = !a%i, %three
+    J@loop(%ni2, %o, %t)
+  blk @chk_sep
+    let %sep = c^is_sep(%b)
+    T%sep ? @sep_sp() : @char()
+  blk @sep_sp
+    T%prev_sp ? @sep_skip() : @sep_emit()
+  blk @sep_emit
+    p%dst, %o, %sp
+    let %no2 = !a%o, %one
+    let %ni3 = !a%i, %one
+    J@loop(%ni3, %no2, %t)
+  blk @sep_skip
+    let %ni4 = !a%i, %one
+    J@loop(%ni4, %o, %t)
+  blk @char
+    let %ka = ki97
+    let %la = L%b, %ka
+    let %kz = ki122
+    let %gz = G%b, %kz
+    let %not_lc = O%la, %gz
+    let %up = !s%b, %sp
+    let %ch = Q%not_lc, %b, %up
+    p%dst, %o, %ch
+    let %no3 = !a%o, %one
+    let %ni5 = !a%i, %one
+    J@loop(%ni5, %no3, %f)
+  blk @trim
+    let %has = G%o, %z
+    T%has ? @trim_chk() : @ret_o()
+  blk @trim_chk
+    let %om1 = !s%o, %one
+    let %last = g%dst, %om1
+    let %is_sp = E%last, %sp
+    let %fin = Q%is_sp, %om1, %o
+    R%fin
+  blk @ret_o
+    R%o
+
+fn ^indel_ratio_bp iPiiPiiP
+  blk @entry %a:p %a0:i %a1:i %b:p %b0:i %b1:i %dp:p
+    let %la = !s%a1, %a0
+    let %lb = !s%b1, %b0
+    let %sum = !a%la, %lb
+    let %z = ki0
+    let %one = ki1
+    let %is_z = E%sum, %z
+    T-%is_z ? @empty() : @clr_init()
+  blk @empty
+    let %k10k = ki10000
+    R%k10k
+  blk @clr_init
+    J@clr(%z)
+  blk @clr %j:i
+    let %cle = L%j, %lb
+    T+%cle ? @clr_step() : @clr_done()
+  blk @clr_step
+    p%dp, %j, %z
+    let %nj = !a%j, %one
+    J@clr(%nj)
+  blk @clr_done
+    p%dp, %lb, %z
+    J@outer(%z)
+  blk @outer %i:i
+    let %olt = L%i, %la
+    T+%olt ? @outer_body() : @finish()
+  blk @outer_body
+    let %ai = !a%a0, %i
+    let %ca = g%a, %ai
+    J@inner(%z, %z)
+  blk @inner %jj:i %pdiag:i
+    let %ilt = L%jj, %lb
+    T+%ilt ? @inner_body() : @outer_next()
+  blk @inner_body
+    let %bj = !a%b0, %jj
+    let %cb = g%b, %bj
+    let %left = g%dp, %jj
+    let %jp1 = !a%jj, %one
+    let %old = g%dp, %jp1
+    let %eq = E%ca, %cb
+    let %diag1 = !a%pdiag, %one
+    let %lt = L%left, %old
+    let %mx = Q%lt, %old, %left
+    let %nv = Q%eq, %diag1, %mx
+    p%dp, %jp1, %nv
+    J@inner(%jp1, %old)
+  blk @outer_next
+    let %ni = !a%i, %one
+    J@outer(%ni)
+  blk @finish
+    let %lcs = g%dp, %lb
+    let %k20k = ki20000
+    let %num = !m%lcs, %k20k
+    let %res = d%num, %sum
+    R%res
+
+fn ^hash_cents ii
+  blk @entry %cents:i
+    let %k = ki2654435761
+    let %h = m%cents, %k
+    let %sh = ki16
+    let %hs = H%h, %sh
+    let %hx = X%h, %hs
+    let %mask = ki2047
+    let %slot = A%hx, %mask
+    R%slot
+
+fn ^parse_master ipippppppppppp
+  blk @entry %mv:p %mlen:i %s0:p %s1:p %n0:p %n1:p %b0:p %b1:p %c0:p %c1:p %cents:p %head:p %next:p
+    let %z = ki0
+    let %one = ki1
+    let %neg1 = ki-1
+    let %hsz = ki2048
+    let %nl = ki10
+    let %cr = ki13
+    let %tab = ki9
+    J@init_h(%z)
+  blk @init_h %hi:i
+    let %hlt = L%hi, %hsz
+    T+%hlt ? @init_step() : @loop_init()
+  blk @init_step
+    w%head, %hi, %neg1
+    let %nhi = !a%hi, %one
+    J@init_h(%nhi)
+  blk @loop_init
+    J@loop(%z, %z)
+  blk @loop %pos:i %nr:i
+    let %lt = L%pos, %mlen
+    T+%lt ? @line() : @done()
+  blk @line
+    let %end = c^find_ch(%mv, %pos, %mlen, %nl)
+    let %lend = c^find_ch(%mv, %pos, %end, %cr)
+    let %has = G%lend, %pos
+    T%has ? @parse_row() : @skip_row()
+  blk @parse_row
+    let %t1 = c^find_ch(%mv, %pos, %lend, %tab)
+    let %t1p = !a%t1, %one
+    let %t2 = c^find_ch(%mv, %t1p, %lend, %tab)
+    let %t2p = !a%t2, %one
+    let %t3 = c^find_ch(%mv, %t2p, %lend, %tab)
+    let %t3p = !a%t3, %one
+    let %cv = c^parse_i64(%mv, %t3p, %lend)
+    w%s0, %nr, %pos
+    w%s1, %nr, %t1
+    w%n0, %nr, %t1p
+    w%n1, %nr, %t2
+    w%b0, %nr, %t2p
+    w%b1, %nr, %t3
+    w%c0, %nr, %t3p
+    w%c1, %nr, %lend
+    w%cents, %nr, %cv
+    let %slot = c^hash_cents(%cv)
+    let %old = li%head, %slot
+    w%next, %nr, %old
+    w%head, %slot, %nr
+    let %nnr = !a%nr, %one
+    let %npos = !a%end, %one
+    J@loop(%npos, %nnr)
+  blk @skip_row
+    let %spos = !a%end, %one
+    J@loop(%spos, %nr)
+  blk @done
+    R%nr
+
+# Returns best_idx (or -1) and writes best_score (0..10000 bp) to out_score[0]
+fn ^match_one ipipiiiipppppppppp
+  blk @entry %cand:p %clen:i %qv:p %qc0:i %qc1:i %qcents:i %nr:i %mv:p %n0:p %n1:p %c0:p %c1:p %cents:p %head:p %next:p %dp:p %out_sc:p
+    let %z = ki0
+    let %one = ki1
+    let %neg1 = ki-1
+    let %slot = c^hash_cents(%qcents)
+    let %h0 = li%head, %slot
+    J@cnt_loop(%h0, %z)
+  blk @cnt_loop %ci:i %nh:i
+    let %cvalid = G%ci, %neg1
+    T+%cvalid ? @cnt_chk() : @cnt_done()
+  blk @cnt_chk
+    let %rc = li%cents, %ci
+    let %eq = E%rc, %qcents
+    let %inc = Q%eq, %one, %z
+    let %nnh = !a%nh, %inc
+    let %nci = li%next, %ci
+    J@cnt_loop(%nci, %nnh)
+  blk @cnt_done
+    let %use_fb = E%nh, %z
+    let %k3 = ki3
+    let %gt3 = G%nh, %k3
+    let %r80 = ki8000
+    let %r70 = ki7000
+    let %r85 = ki8500
+    let %r82 = ki8200
+    let %req1 = Q%gt3, %r82, %r85
+    let %is1 = E%nh, %one
+    let %req2 = Q%is1, %r70, %req1
+    let %req = Q%use_fb, %r80, %req2
+    let %start_i = Q%use_fb, %z, %h0
+    J@scan(%start_i, %neg1, %neg1)
+  blk @scan %cur:i %bidx:i %bsc:i
+    T%use_fb ? @scan_fb_chk() : @scan_h_chk()
+  blk @scan_fb_chk
+    let %fb_ok = L%cur, %nr
+    T+%fb_ok ? @eval() : @done()
+  blk @scan_h_chk
+    let %h_ok = G%cur, %neg1
+    T+%h_ok ? @h_match() : @done()
+  blk @h_match
+    let %hc = li%cents, %cur
+    let %heq = E%hc, %qcents
+    T+%heq ? @eval() : @h_skip()
+  blk @h_skip
+    let %hnext0 = li%next, %cur
+    J@scan(%hnext0, %bidx, %bsc)
+  blk @eval
+    let %rn0 = li%n0, %cur
+    let %rn1 = li%n1, %cur
+    let %sw = c^starts_with(%mv, %rn0, %rn1, %cand, %clen)
+    T%sw ? @cs_100() : @cs_dp()
+  blk @cs_100
+    let %c10k = ki10000
+    J@after_cs(%c10k)
+  blk @cs_dp
+    let %cds = c^indel_ratio_bp(%cand, %z, %clen, %mv, %rn0, %rn1, %dp)
+    J@after_cs(%cds)
+  blk @after_cs %cs:i
+    let %k65 = ki6500
+    let %low = L%cs, %k65
+    let %skip = A%use_fb, %low
+    T-%skip ? @step_next() : @do_amt()
+  blk @do_amt
+    let %ac = li%cents, %cur
+    let %aeq = E%qcents, %ac
+    T%aeq ? @ams_100() : @ams_dp()
+  blk @ams_100
+    let %a10k = ki10000
+    J@after_ams(%a10k)
+  blk @ams_dp
+    let %rc0 = li%c0, %cur
+    let %rc1 = li%c1, %cur
+    let %ads = c^indel_ratio_bp(%qv, %qc0, %qc1, %mv, %rc0, %rc1, %dp)
+    J@after_ams(%ads)
+  blk @after_ams %ams:i
+    let %w60 = ki60
+    let %p1 = !m%cs, %w60
+    let %w40 = ki40
+    let %p2 = !m%ams, %w40
+    let %ps = !a%p1, %p2
+    let %k100 = ki100
+    let %score = d%ps, %k100
+    let %better = G%score, %bsc
+    let %nbsc = Q%better, %score, %bsc
+    let %nbidx = Q%better, %cur, %bidx
+    let %cur_fb1 = !a%cur, %one
+    let %cur_h1 = li%next, %cur
+    let %ncur = Q%use_fb, %cur_fb1, %cur_h1
+    J@scan(%ncur, %nbidx, %nbsc)
+  blk @step_next
+    let %cur_fb2 = !a%cur, %one
+    let %cur_h2 = li%next, %cur
+    let %ncur2 = Q%use_fb, %cur_fb2, %cur_h2
+    J@scan(%ncur2, %bidx, %bsc)
+  blk @done
+    w%out_sc, %z, %bsc
+    let %no_idx = L%bidx, %z
+    let %low_sc = L%bsc, %req
+    let %miss = O%no_idx, %low_sc
+    T%miss ? @ret_miss() : @ret_hit()
+  blk @ret_miss
+    R%neg1
+  blk @ret_hit
+    R%bidx
+
+# Build full JSON verdict (matching page_verdict.py + renamer.py filename format!)
+fn ^verdict_json ipipiipippppppppppppippppppp
+  blk @entry %qname:p %qnlen:i %qamt_s:p %qalen:i %qcents:i %mv:p %nr:i %s0:p %s1:p %n0:p %n1:p %b0:p %b1:p %cc0:p %cc1:p %cents:p %head:p %next:p %pv:p %nbp:i %bp_k0:p %bp_k1:p %bp_v0:p %bp_v1:p %cand:p %dp:p %out:p
+    let %z = ki0
+    let %c8 = ki8
+    let %clen = c^normalize(%qname, %z, %qnlen, %cand)
+    let %sc_p = Y11(%c8)
+    let %bidx = c^match_one(%cand, %clen, %qamt_s, %z, %qalen, %qcents, %nr, %mv, %n0, %n1, %cc0, %cc1, %cents, %head, %next, %dp, %sc_p)
+    let %score = li%sc_p, %z
+    Y8(%sc_p)
+    let %bad = L%bidx, %z
+    T%bad ? @miss() : @hit()
+  blk @miss
+    let %mj = ks"{\"matched\":false,\"reason\":\"No matching company found.\"}"
+    let %mjl = ki56
+    let %ml = c^append_bytes(%out, %z, %mj, %mjl)
+    R%ml
+  blk @hit
+    let %ms0 = li%s0, %bidx
+    let %ms1 = li%s1, %bidx
+    let %mn0 = li%n0, %bidx
+    let %mn1 = li%n1, %bidx
+    let %mb0 = li%b0, %bidx
+    let %mb1 = li%b1, %bidx
+    let %mamt = li%cents, %bidx
+    let %bp_i = c^lookup_period(%pv, %nbp, %mv, %mb0, %mb1, %bp_k0, %bp_k1, %bp_v0, %bp_v1)
+    let %has_bp = G%bp_i, %z
+    let %eq_bp = E%bp_i, %z
+    let %ok_bp = O%has_bp, %eq_bp
+    let %unk = ks"UNKNOWN"
+    let %unk_l = ki7
+    let %s_hdr = ks"{\"matched\":true,\"company\":\""
+    let %l_hdr = ki27
+    let %p0 = c^append_bytes(%out, %z, %s_hdr, %l_hdr)
+    let %p1 = c^append_range(%out, %p0, %mv, %mn0, %mn1)
+    let %s_stl = ks"\",\"stl_id\":\""
+    let %l_stl = ki12
+    let %p2 = c^append_bytes(%out, %p1, %s_stl, %l_stl)
+    let %p3 = c^append_range(%out, %p2, %mv, %ms0, %ms1)
+    let %s_bn = ks"\",\"billing_number\":\""
+    let %l_bn = ki20
+    let %p4 = c^append_bytes(%out, %p3, %s_bn, %l_bn)
+    let %p5 = c^append_range(%out, %p4, %mv, %mb0, %mb1)
+    let %s_bp = ks"\",\"billing_period\":\""
+    let %l_bp = ki20
+    let %p6 = c^append_bytes(%out, %p5, %s_bp, %l_bp)
+    T%ok_bp ? @bp_found() : @bp_miss()
+  blk @bp_found
+    let %bv0 = li%bp_v0, %bp_i
+    let %bv1 = li%bp_v1, %bp_i
+    let %p7a = c^append_range(%out, %p6, %pv, %bv0, %bv1)
+    J@after_bp(%p7a)
+  blk @bp_miss
+    let %p7b = c^append_bytes(%out, %p6, %unk, %unk_l)
+    J@after_bp(%p7b)
+  blk @after_bp %p7:i
+    let %s_cf = ks"\",\"confidence\":"
+    let %l_cf = ki15
+    let %p8 = c^append_bytes(%out, %p7, %s_cf, %l_cf)
+    let %c100 = ki100
+    let %sc_whole = d%score, %c100
+    let %sc_frac = r%score, %c100
+    let %p9 = c^append_i64(%out, %p8, %sc_whole)
+    let %dot = ks"."
+    let %ldot = ki1
+    let %p10 = c^append_bytes(%out, %p9, %dot, %ldot)
+    let %c10 = ki10
+    let %f_lt = L%sc_frac, %c10
+    T%f_lt ? @pad_sc() : @no_psc(%p10)
+  blk @pad_sc
+    let %c48 = ki48
+    p%out, %p10, %c48
+    let %c1 = ki1
+    let %p10p = !a%p10, %c1
+    J@no_psc(%p10p)
+  blk @no_psc %ps:i
+    let %p11 = c^append_i64(%out, %ps, %sc_frac)
+    let %s_am = ks",\"amount_cents\":"
+    let %l_am = ki16
+    let %p12 = c^append_bytes(%out, %p11, %s_am, %l_am)
+    let %p13 = c^append_i64(%out, %p12, %mamt)
+    let %s_fn = ks",\"filename\":\"SI_DASURECO_"
+    let %l_fn = ki25
+    let %p14 = c^append_bytes(%out, %p13, %s_fn, %l_fn)
+    let %p15 = c^append_range(%out, %p14, %mv, %ms0, %ms1)
+    let %us = ks"_"
+    let %lus = ki1
+    let %p16 = c^append_bytes(%out, %p15, %us, %lus)
+    let %p17 = c^append_range(%out, %p16, %mv, %mb0, %mb1)
+    let %p18 = c^append_bytes(%out, %p17, %us, %lus)
+    T%ok_bp ? @fn_bp_ok() : @fn_bp_unk()
+  blk @fn_bp_ok
+    let %fb0 = li%bp_v0, %bp_i
+    let %fb1 = li%bp_v1, %bp_i
+    let %p19a = c^append_range(%out, %p18, %pv, %fb0, %fb1)
+    J@fn_date(%p19a)
+  blk @fn_bp_unk
+    let %p19b = c^append_bytes(%out, %p18, %unk, %unk_l)
+    J@fn_date(%p19b)
+  blk @fn_date %p19:i
+    let %p20 = c^append_bytes(%out, %p19, %us, %lus)
+    let %p21 = c^append_today_yyyymmdd(%out, %p20)
+    let %s_end = ks".pdf\"}"
+    let %l_end = ki6
+    let %p22 = c^append_bytes(%out, %p21, %s_end, %l_end)
+    R%p22
+
+# ---- HTTP/1.1 Server Layer (Y48-Y52 POSIX TCP) ----
+
+fn ^hex_val ii
+  blk @entry %c:i
+    let %k48 = ki48
+    let %k57 = ki57
+    let %k65 = ki65
+    let %k70 = ki70
+    let %k97 = ki97
+    let %k102 = ki102
+    let %k55 = ki55
+    let %k87 = ki87
+    let %ge0 = G%c, %k48
+    let %eq0 = E%c, %k48
+    let %o0 = O%ge0, %eq0
+    let %le9 = L%c, %k57
+    let %eq9 = E%c, %k57
+    let %o9 = O%le9, %eq9
+    let %is_d = A%o0, %o9
+    T%is_d ? @dig() : @chk_a()
+  blk @dig
+    let %rd = !s%c, %k48
+    R%rd
+  blk @chk_a
+    let %gea = G%c, %k97
+    let %eqa = E%c, %k97
+    let %oa = O%gea, %eqa
+    let %lef = L%c, %k102
+    let %eqf = E%c, %k102
+    let %of = O%lef, %eqf
+    let %is_lo = A%oa, %of
+    T%is_lo ? @lo() : @chk_ua()
+  blk @lo
+    let %rl = !s%c, %k87
+    R%rl
+  blk @chk_ua
+    let %ru = !s%c, %k55
+    R%ru
+
+fn ^url_decode ipiip
+  blk @entry %src:p %s0:i %s1:i %dst:p
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %c16 = ki16
+    let %c32 = ki32
+    let %c37 = ki37
+    let %c43 = ki43
+    J@l(%s0, %z)
+  blk @l %i:i %o:i
+    let %lt = L%i, %s1
+    T+%lt ? @b() : @d()
+  blk @b
+    let %ch = g%src, %i
+    let %ip = E%ch, %c43
+    T%ip ? @plus() : @chk_pct()
+  blk @plus
+    p%dst, %o, %c32
+    let %no1 = !a%o, %one
+    let %ni1 = !a%i, %one
+    J@l(%ni1, %no1)
+  blk @chk_pct
+    let %i2 = !a%i, %two
+    let %is_p = E%ch, %c37
+    let %ok_p = L%i2, %s1
+    let %do_p = A%is_p, %ok_p
+    T%do_p ? @pct() : @raw()
+  blk @pct
+    let %i1 = !a%i, %one
+    let %h1 = g%src, %i1
+    let %h2 = g%src, %i2
+    let %v1 = c^hex_val(%h1)
+    let %v2 = c^hex_val(%h2)
+    let %hi = !m%v1, %c16
+    let %val = !a%hi, %v2
+    p%dst, %o, %val
+    let %no2 = !a%o, %one
+    let %ni2 = !a%i, %three
+    J@l(%ni2, %no2)
+  blk @raw
+    p%dst, %o, %ch
+    let %no3 = !a%o, %one
+    let %ni3 = !a%i, %one
+    J@l(%ni3, %no3)
+  blk @d
+    R%o
+
+fn ^find_substr ipiipi
+  blk @entry %buf:p %s0:i %s1:i %pat:p %plen:i
+    let %one = ki1
+    let %neg1 = ki-1
+    J@l(%s0)
+  blk @l %i:i
+    let %end = !a%i, %plen
+    let %ok = L%end, %s1
+    T+%ok ? @chk() : @miss()
+  blk @chk
+    let %hit = c^starts_with_p(%buf, %i, %pat, %plen)
+    T%hit ? @found() : @nxt()
+  blk @found
+    let %st = !a%i, %plen
+    R%st
+  blk @nxt
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @miss
+    R%neg1
+
+fn ^find_qparam ipiipi
+  blk @entry %buf:p %q0:i %q1:i %key:p %klen:i
+    let %one = ki1
+    let %neg1 = ki-1
+    let %amp = ki38
+    J@l(%q0)
+  blk @l %i:i
+    let %end = !a%i, %klen
+    let %ok = L%end, %q1
+    T+%ok ? @chk() : @miss()
+  blk @chk
+    let %hit = c^starts_with_p(%buf, %i, %key, %klen)
+    T%hit ? @found() : @nxt()
+  blk @found
+    let %st = !a%i, %klen
+    R%st
+  blk @nxt
+    let %na = c^find_ch(%buf, %i, %q1, %amp)
+    let %nb = !a%na, %one
+    J@l(%nb)
+  blk @miss
+    R%neg1
+
+fn ^send_http vippipi
+  blk @entry %cfd:i %resp:p %ctype:p %clen:i %body:p %blen:i
+    let %z = ki0
+    let %h1 = ks"HTTP/1.1 200 OK\r\nContent-Type: "
+    let %lh1 = ki31
+    let %p0 = c^append_bytes(%resp, %z, %h1, %lh1)
+    let %p1 = c^append_bytes(%resp, %p0, %ctype, %clen)
+    let %h2 = ks"\r\nContent-Length: "
+    let %lh2 = ki18
+    let %p2 = c^append_bytes(%resp, %p1, %h2, %lh2)
+    let %p3 = c^append_i64(%resp, %p2, %blen)
+    let %h3 = ks"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    let %lh3 = ki48
+    let %p4 = c^append_bytes(%resp, %p3, %h3, %lh3)
+    Y51(%cfd, %resp, %p4)
+    Y51(%cfd, %body, %blen)
+    R
+
+fn ^send_404 vip
+  blk @entry %cfd:i %resp:p
+    let %msg = ks"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found"
+    let %l = ki73
+    Y51(%cfd, %msg, %l)
+    R
+
+fn ^handle_http vipippippppppppppppipppppp
+  blk @entry %cfd:i %req:p %nreq:i %resp:p %mv:p %nr:i %s0:p %s1:p %n0:p %n1:p %b0:p %b1:p %cc0:p %cc1:p %cents:p %head:p %next:p %pv:p %nbp:i %bp_k0:p %bp_k1:p %bp_v0:p %bp_v1:p %cand:p %dp:p
+    let %z = ki0
+    let %c1 = ki1
+    let %c4 = ki4
+    let %c8 = ki8
+    let %c32 = ki32
+    let %c63 = ki63
+    let %c38 = ki38
+    # Parse request path between first ' ' and second ' '
+    let %sp1 = c^find_ch(%req, %z, %nreq, %c32)
+    let %p_st = !a%sp1, %c1
+    let %p_en = c^find_ch(%req, %p_st, %nreq, %c32)
+    let %qpos = c^find_ch(%req, %p_st, %p_en, %c63)
+    let %path_en = !a%qpos, %z
+    let %ct_json = ks"application/json"
+    let %l_json = ki16
+    let %ct_html = ks"text/html; charset=utf-8"
+    let %l_html = ki24
+    let %ct_js = ks"application/javascript"
+    let %l_js = ki22
+    let %ct_css = ks"text/css"
+    let %l_css = ki8
+    let %r_health = ks"/api/health"
+    let %lr_health = ki11
+    let %is_h = c^range_eq(%req, %p_st, %path_en, %r_health, %z, %lr_health)
+    T%is_h ? @api_health() : @chk_match()
+  blk @api_health
+    let %b_h1 = ks"{\"status\":\"ok\",\"engine\":\"air\",\"ocr\":\"air_ocr_page\",\"records\":"
+    let %lb_h1 = ki61
+    let %h0 = c^append_bytes(%resp, %z, %b_h1, %lb_h1)
+    let %h1 = c^append_i64(%resp, %h0, %nr)
+    let %b_h2 = ks",\"periods\":"
+    let %lb_h2 = ki11
+    let %h2 = c^append_bytes(%resp, %h1, %b_h2, %lb_h2)
+    let %h3 = c^append_i64(%resp, %h2, %nbp)
+    let %b_h3 = ks"}"
+    let %lb_h3 = ki1
+    let %hlen = c^append_bytes(%resp, %h3, %b_h3, %lb_h3)
+    let %hdr = z%resp, %hlen
+    let %c1k = ki1024
+    let %hdr_buf = z%resp, %c1k
+    x^send_http(%cfd, %hdr_buf, %ct_json, %l_json, %resp, %hlen)
+    R
+  blk @chk_match
+    let %r_match = ks"/api/match"
+    let %lr_match = ki10
+    let %is_m = c^range_eq(%req, %p_st, %path_en, %r_match, %z, %lr_match)
+    T%is_m ? @api_match() : @chk_api_ocr()
+  blk @chk_api_ocr
+    let %r_ocr = ks"/api/ocr"
+    let %lr_ocr = ki8
+    let %is_o = c^range_eq(%req, %p_st, %path_en, %r_ocr, %z, %lr_ocr)
+    T%is_o ? @api_ocr() : @chk_api_upload()
+  blk @chk_api_upload
+    let %r_up = ks"/api/upload"
+    let %lr_up = ki11
+    let %is_u = c^range_eq(%req, %p_st, %path_en, %r_up, %z, %lr_up)
+    T%is_u ? @api_upload() : @chk_ws()
+  blk @api_upload
+    x^handle_upload(%cfd, %req, %nreq, %resp)
+    R
+  blk @chk_ws
+    let %r_ws = ks"/ws"
+    let %lr_ws = ki3
+    let %is_ws = c^range_eq(%req, %p_st, %path_en, %r_ws, %z, %lr_ws)
+    T%is_ws ? @api_ws() : @chk_root()
+  blk @api_ws
+    x^handle_ws(%cfd, %req, %nreq, %resp, %nr, %nbp)
+    R
+  blk @api_ocr
+    let %oq0 = !a%qpos, %c1
+    let %kp = ks"path="
+    let %lkp = ki5
+    let %vp_st = c^find_qparam(%req, %oq0, %p_en, %kp, %lkp)
+    let %vp_en = c^find_ch(%req, %vp_st, %p_en, %c38)
+    let %sz4ko = ki4096
+    let %ppath = Y11(%sz4ko)
+    let %_plen = c^url_decode(%req, %vp_st, %vp_en, %ppath)
+    let %obody = Y11(%sz4ko)
+    let %oblen = c^ocr_and_match_json(%ppath, %mv, %nr, %s0, %s1, %n0, %n1, %b0, %b1, %cc0, %cc1, %cents, %head, %next, %pv, %nbp, %bp_k0, %bp_k1, %bp_v0, %bp_v1, %cand, %dp, %obody)
+    x^send_http(%cfd, %resp, %ct_json, %l_json, %obody, %oblen)
+    Y8(%ppath)
+    Y8(%obody)
+    R
+  blk @api_match
+    let %q0 = !a%qpos, %c1
+    let %kn = ks"name="
+    let %lkn = ki5
+    let %ka = ks"amount="
+    let %lka = ki7
+    let %vn_st = c^find_qparam(%req, %q0, %p_en, %kn, %lkn)
+    let %vn_en = c^find_ch(%req, %vn_st, %p_en, %c38)
+    let %va_st = c^find_qparam(%req, %q0, %p_en, %ka, %lka)
+    let %va_en = c^find_ch(%req, %va_st, %p_en, %c38)
+    let %sz4k = ki4096
+    let %qname = Y11(%sz4k)
+    let %qnlen = c^url_decode(%req, %vn_st, %vn_en, %qname)
+    let %qalen = !s%va_en, %va_st
+    let %qamt_s = z%req, %va_st
+    let %qcents = c^parse_i64(%req, %va_st, %va_en)
+    let %body = Y11(%sz4k)
+    let %blen = c^verdict_json(%qname, %qnlen, %qamt_s, %qalen, %qcents, %mv, %nr, %s0, %s1, %n0, %n1, %b0, %b1, %cc0, %cc1, %cents, %head, %next, %pv, %nbp, %bp_k0, %bp_k1, %bp_v0, %bp_v1, %cand, %dp, %body)
+    x^send_http(%cfd, %resp, %ct_json, %l_json, %body, %blen)
+    Y8(%qname)
+    Y8(%body)
+    R
+  blk @chk_root
+    let %r_root = ks"/"
+    let %lr_root = ki1
+    let %is_r = c^range_eq(%req, %p_st, %path_en, %r_root, %z, %lr_root)
+    T%is_r ? @serve_html() : @chk_js()
+  blk @serve_html
+    let %fp_h = ks"/home/nickopgs/Projects/PDF-Renamer/templates/index.html"
+    let %flp = Y11(%c8)
+    let %fbuf = c^read_file(%fp_h, %flp)
+    let %flen = li%flp, %z
+    Y8(%flp)
+    x^send_http(%cfd, %resp, %ct_html, %l_html, %fbuf, %flen)
+    Y8(%fbuf)
+    R
+  blk @chk_js
+    let %r_js = ks"/static/app.js"
+    let %lr_js = ki14
+    let %is_js = c^range_eq(%req, %p_st, %path_en, %r_js, %z, %lr_js)
+    T%is_js ? @serve_js() : @chk_css()
+  blk @serve_js
+    let %fp_j = ks"/home/nickopgs/Projects/PDF-Renamer/static/app.js"
+    let %flp2 = Y11(%c8)
+    let %fbuf2 = c^read_file(%fp_j, %flp2)
+    let %flen2 = li%flp2, %z
+    Y8(%flp2)
+    x^send_http(%cfd, %resp, %ct_js, %l_js, %fbuf2, %flen2)
+    Y8(%fbuf2)
+    R
+  blk @chk_css
+    let %r_css = ks"/static/style.css"
+    let %lr_css = ki17
+    let %is_css = c^range_eq(%req, %p_st, %path_en, %r_css, %z, %lr_css)
+    T%is_css ? @serve_css() : @not_found()
+  blk @serve_css
+    let %fp_c = ks"/home/nickopgs/Projects/PDF-Renamer/static/style.css"
+    let %flp3 = Y11(%c8)
+    let %fbuf3 = c^read_file(%fp_c, %flp3)
+    let %flen3 = li%flp3, %z
+    Y8(%flp3)
+    x^send_http(%cfd, %resp, %ct_css, %l_css, %fbuf3, %flen3)
+    Y8(%fbuf3)
+    R
+  blk @not_found
+    x^send_404(%cfd, %resp)
+    R
+
+
+# ---- extractor.py + pipeline.py + air_ocr_page bridge ----
+
+fn ^is_alnum qi
+  blk @entry %b:i
+    let %k48 = ki48
+    let %k57 = ki57
+    let %k65 = ki65
+    let %k90 = ki90
+    let %k97 = ki97
+    let %k122 = ki122
+    let %ge0 = G%b, %k48
+    let %eq0 = E%b, %k48
+    let %o0 = O%ge0, %eq0
+    let %le9 = L%b, %k57
+    let %eq9 = E%b, %k57
+    let %o9 = O%le9, %eq9
+    let %d = A%o0, %o9
+    let %geA = G%b, %k65
+    let %eqA = E%b, %k65
+    let %oA = O%geA, %eqA
+    let %leZ = L%b, %k90
+    let %eqZ = E%b, %k90
+    let %oZ = O%leZ, %eqZ
+    let %u = A%oA, %oZ
+    let %gea = G%b, %k97
+    let %eqa = E%b, %k97
+    let %oa = O%gea, %eqa
+    let %lez = L%b, %k122
+    let %eqz = E%b, %k122
+    let %oz = O%lez, %eqz
+    let %lo = A%oa, %oz
+    let %du = O%d, %u
+    let %r = O%du, %lo
+    R%r
+
+fn ^tok_eq_upper qpiipi
+  blk @entry %buf:p %s0:i %s1:i %lit:p %llen:i
+    let %ln = !s%s1, %s0
+    let %eq = E%ln, %llen
+    T%eq ? @go() : @no()
+  blk @go
+    let %z = ki0
+    let %one = ki1
+    let %k97 = ki97
+    let %k122 = ki122
+    let %k32 = ki32
+    J@l(%z)
+  blk @l %i:i
+    let %lt = L%i, %llen
+    T+%lt ? @cmp() : @yes()
+  blk @cmp
+    let %si = !a%s0, %i
+    let %cb = g%buf, %si
+    let %lo = L%cb, %k97
+    let %hi = G%cb, %k122
+    let %nlc = O%lo, %hi
+    let %up = !s%cb, %k32
+    let %cu = Q%nlc, %cb, %up
+    let %lb = g%lit, %i
+    let %ceq = E%cu, %lb
+    T+%ceq ? @nxt() : @no()
+  blk @nxt
+    let %ni = !a%i, %one
+    J@l(%ni)
+  blk @yes
+    let %t = kq1
+    R%t
+  blk @no
+    let %f = kq0
+    R%f
+
+fn ^is_label_tok qpii
+  blk @entry %buf:p %s0:i %s1:i
+    let %k5 = ki5
+    let %k4 = ki4
+    let %k3 = ki3
+    let %k6 = ki6
+    let %k7 = ki7
+    let %t_tot = ks"TOTAL"
+    let %e1 = c^tok_eq_upper(%buf, %s0, %s1, %t_tot, %k5)
+    let %t_cash = ks"CASH"
+    let %e2 = c^tok_eq_upper(%buf, %s0, %s1, %t_cash, %k4)
+    let %o1 = O%e1, %e2
+    let %t_card = ks"CARD"
+    let %e3 = c^tok_eq_upper(%buf, %s0, %s1, %t_card, %k4)
+    let %o2 = O%o1, %e3
+    let %t_less = ks"LESS"
+    let %e4 = c^tok_eq_upper(%buf, %s0, %s1, %t_less, %k4)
+    let %o3 = O%o2, %e4
+    let %t_vat = ks"VAT"
+    let %e5 = c^tok_eq_upper(%buf, %s0, %s1, %t_vat, %k3)
+    let %o4 = O%o3, %e5
+    let %t_tin = ks"TIN"
+    let %e6 = c^tok_eq_upper(%buf, %s0, %s1, %t_tin, %k3)
+    let %o5 = O%o4, %e6
+    let %t_item = ks"ITEM"
+    let %e7 = c^tok_eq_upper(%buf, %s0, %s1, %t_item, %k4)
+    let %o6 = O%o5, %e7
+    let %t_items = ks"ITEMS"
+    let %e8 = c^tok_eq_upper(%buf, %s0, %s1, %t_items, %k5)
+    let %o7 = O%o6, %e8
+    let %t_chk = ks"CHECK"
+    let %e9 = c^tok_eq_upper(%buf, %s0, %s1, %t_chk, %k5)
+    let %o8 = O%o7, %e9
+    let %t_chg = ks"CHANGE"
+    let %e10 = c^tok_eq_upper(%buf, %s0, %s1, %t_chg, %k6)
+    let %o9 = O%o8, %e10
+    let %t_bal = ks"BALANCE"
+    let %e11 = c^tok_eq_upper(%buf, %s0, %s1, %t_bal, %k7)
+    let %o10 = O%o9, %e11
+    let %t_osca = ks"OSCA"
+    let %e12 = c^tok_eq_upper(%buf, %s0, %s1, %t_osca, %k4)
+    let %o11 = O%o10, %e12
+    R%o11
+
+# Returns amount in cents (>= 0) if token matches d+(,ddd)*(.dd) or OCR comma-as-period, else -1
+fn ^parse_amount_tok ipii
+  blk @entry %buf:p %s0:i %s1:i
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %ten = ki10
+    let %d0 = ki48
+    let %d9 = ki57
+    let %dot = ki46
+    let %com = ki44
+    let %neg1 = ki-1
+    let %len = !s%s1, %s0
+    let %short = L%len, %three
+    T%short ? @bad() : @chk_tail()
+  blk @chk_tail
+    let %m3 = !s%s1, %three
+    let %m2 = !s%s1, %two
+    let %m1 = !s%s1, %one
+    let %cd = g%buf, %m3
+    let %c1 = g%buf, %m2
+    let %c2 = g%buf, %m1
+    let %is_dot = E%cd, %dot
+    let %g1a = G%c1, %d0
+    let %e1a = E%c1, %d0
+    let %o1a = O%g1a, %e1a
+    let %l1a = L%c1, %d9
+    let %e1b = E%c1, %d9
+    let %o1b = O%l1a, %e1b
+    let %ok1 = A%o1a, %o1b
+    let %g2a = G%c2, %d0
+    let %e2a = E%c2, %d0
+    let %o2a = O%g2a, %e2a
+    let %l2a = L%c2, %d9
+    let %e2b = E%c2, %d9
+    let %o2b = O%l2a, %e2b
+    let %ok2 = A%o2a, %o2b
+    let %ok12 = A%ok1, %ok2
+    let %ok_t = A%is_dot, %ok12
+    T%ok_t ? @parse_init() : @bad()
+  blk @parse_init
+    J@l(%s0, %z, %z)
+  blk @l %i:i %acc:i %ndig:i
+    let %lt = L%i, %s1
+    T+%lt ? @step() : @done()
+  blk @step
+    let %b = g%buf, %i
+    let %ic = E%b, %com
+    let %id = E%b, %dot
+    let %is_sep = O%ic, %id
+    T%is_sep ? @skip_s() : @chk_d()
+  blk @skip_s
+    let %ni1 = !a%i, %one
+    J@l(%ni1, %acc, %ndig)
+  blk @chk_d
+    let %iO = ki79
+    let %io = ki111
+    let %is_O = E%b, %iO
+    let %is_o = E%b, %io
+    let %is_zero_ocr = O%is_O, %is_o
+    let %b_norm = Q%is_zero_ocr, %d0, %b
+    let %lo = L%b_norm, %d0
+    let %hi = G%b_norm, %d9
+    let %nb = O%lo, %hi
+    T%nb ? @bad() : @add_d()
+  blk @add_d
+    let %dig = !s%b_norm, %d0
+    let %m = !m%acc, %ten
+    let %na = !a%m, %dig
+    let %nnd = !a%ndig, %one
+    let %ni2 = !a%i, %one
+    J@l(%ni2, %na, %nnd)
+  blk @done
+    let %okn = G%ndig, %two
+    T%okn ? @ret_ok() : @bad()
+  blk @ret_ok
+    R%acc
+  blk @bad
+    R%neg1
+
+# Extract (text, amount_cents) from one OCR line into out_txt; returns amount_cents or -1 if no amount/label row.
+fn ^extract_line_candidate ipiipp
+  blk @entry %buf:p %s0:i %s1:i %out_txt:p %out_tlen:p
+    let %z = ki0
+    let %one = ki1
+    let %sp = ki32
+    let %neg1 = ki-1
+    J@l(%s0, %z, %neg1, %z)
+  blk @l %i:i %olen:i %amt:i %lbl:i
+    let %lt = L%i, %s1
+    T+%lt ? @skip_sp() : @done()
+  blk @skip_sp
+    let %b = g%buf, %i
+    let %isp = E%b, %sp
+    T%isp ? @adv_sp() : @tok_init()
+  blk @adv_sp
+    let %ni0 = !a%i, %one
+    J@l(%ni0, %olen, %amt, %lbl)
+  blk @tok_init
+    let %te = c^find_ch(%buf, %i, %s1, %sp)
+    let %ta = c^parse_amount_tok(%buf, %i, %te)
+    let %has_a = G%ta, %neg1
+    T%has_a ? @got_amt() : @got_word()
+  blk @got_amt
+    J@l(%te, %olen, %ta, %lbl)
+  blk @got_word
+    let %is_l = c^is_label_tok(%buf, %i, %te)
+    let %nlbl = Q%is_l, %one, %lbl
+    let %has_o = G%olen, %z
+    T%has_o ? @put_sp() : @put_w(%olen)
+  blk @put_sp
+    p%out_txt, %olen, %sp
+    let %op1 = !a%olen, %one
+    J@put_w(%op1)
+  blk @put_w %wo:i
+    let %nolen = c^append_range(%out_txt, %wo, %buf, %i, %te)
+    J@l(%te, %nolen, %amt, %nlbl)
+  blk @done
+    w%out_tlen, %z, %olen
+    let %bad_a = L%amt, %z
+    let %bad_o = E%olen, %z
+    let %bad_l = E%lbl, %one
+    let %b1 = O%bad_a, %bad_o
+    let %bad = O%b1, %bad_l
+    let %res = Q%bad, %neg1, %amt
+    R%res
+
+# Spawn air_ocr_page via Y39/Y40, extract candidates, match best record, emit JSON verdict.
+fn ^ocr_and_match_json ippippppppppppppippppppp
+  blk @entry %pgm:p %mv:p %nr:i %s0:p %s1:p %n0:p %n1:p %b0:p %b1:p %cc0:p %cc1:p %cents:p %head:p %next:p %pv:p %nbp:i %bp_k0:p %bp_k1:p %bp_v0:p %bp_v1:p %cand:p %dp:p %out:p
+    let %z = ki0
+    let %one = ki1
+    let %c8 = ki8
+    let %c10 = ki10
+    let %c13 = ki13
+    let %c32 = ki32
+    let %c91 = ki91
+    let %c93 = ki93
+    let %neg1 = ki-1
+    let %sz4k = ki4096
+    let %sz64k = ki65536
+    let %cmd = Y11(%sz4k)
+    let %cp0 = ks"/home/nickopgs/Projects/Air/air_ocr/air_ocr_page /home/nickopgs/Projects/blood-ocr/models/rec_ppv4.bocr \""
+    let %lcp0 = ki105
+    let %p0 = c^append_bytes(%cmd, %z, %cp0, %lcp0)
+    let %pgl = c^c_strlen(%pgm)
+    let %p1 = c^append_bytes(%cmd, %p0, %pgm, %pgl)
+    let %cp1 = ks"\""
+    let %lcp1 = ki1
+    let %p2 = c^append_bytes(%cmd, %p1, %cp1, %lcp1)
+    p%cmd, %p2, %z
+    let %fp = Y39(%cmd)
+    Y8(%cmd)
+    let %np = kp0
+    let %bad_fp = E%fp, %np
+    T-%bad_fp ? @ocr_fail() : @read_ocr()
+  blk @ocr_fail
+    let %ef = ks"{\"matched\":false,\"reason\":\"air_ocr_page failed\"}"
+    let %lef = ki47
+    let %el = c^append_bytes(%out, %z, %ef, %lef)
+    R%el
+  blk @read_ocr
+    let %obuf = Y11(%sz64k)
+    let %c65535 = ki65535
+    let %nread = Y2(%obuf, %c65535, %fp)
+    Y40(%fp)
+    p%obuf, %nread, %z
+    let %txt = Y11(%sz4k)
+    let %tlen_p = Y11(%c8)
+    let %sc_p = Y11(%c8)
+    let %c_amt_s = Y11(%sz4k)
+    let %all_txt = Y11(%sz4k)
+    # Pass 1: find best candidate amount + company text across OCR lines `[x, y] text`
+    J@loop(%z, %neg1, %neg1, %z)
+  blk @loop %pos:i %best_idx:i %best_sc:i %all_len:i
+    let %lt = L%pos, %nread
+    T+%lt ? @line() : @done()
+  blk @line
+    let %end = c^find_ch(%obuf, %pos, %nread, %c10)
+    let %lend = c^find_ch(%obuf, %pos, %end, %c13)
+    # Look for ']' marker in `  [x, y] <text>`
+    let %rb = c^find_ch(%obuf, %pos, %lend, %c93)
+    let %no_rb = E%rb, %lend
+    T%no_rb ? @next_l() : @parse_l()
+  blk @parse_l
+    let %ts0 = !a%rb, %one
+    let %ts1 = !a%ts0, %one
+    let %ok_ts = L%ts1, %lend
+    T%ok_ts ? @do_line() : @next_l()
+  blk @do_line
+    let %amt = c^extract_line_candidate(%obuf, %ts1, %lend, %txt, %tlen_p)
+    let %tlen = li%tlen_p, %z
+    let %has_amt = G%amt, %neg1
+    T%has_amt ? @try_match() : @accum_txt()
+  blk @accum_txt
+    # Keep last non-amount company line (e.g. JOBIN SQM INC. above NET AMOUNT 12,345.67)
+    let %has_t = G%tlen, %z
+    T%has_t ? @save_prev() : @next_l()
+  blk @save_prev
+    let %_p0 = c^append_bytes(%all_txt, %z, %txt, %tlen)
+    let %nlpos = !a%end, %one
+    J@loop(%nlpos, %best_idx, %best_sc, %tlen)
+  blk @try_match
+    let %cal = c^append_i64(%c_amt_s, %z, %amt)
+    let %clen = c^normalize(%txt, %z, %tlen, %cand)
+    let %m1_idx = c^match_one(%cand, %clen, %c_amt_s, %z, %cal, %amt, %nr, %mv, %n0, %n1, %cc0, %cc1, %cents, %head, %next, %dp, %sc_p)
+    let %s1v = li%sc_p, %z
+    let %hit1 = G%m1_idx, %neg1
+    T%hit1 ? @upd1() : @try_prev()
+  blk @upd1
+    let %bet1 = G%s1v, %best_sc
+    let %nbi1 = Q%bet1, %m1_idx, %best_idx
+    let %nbs1 = Q%bet1, %s1v, %best_sc
+    let %nl1 = !a%end, %one
+    J@loop(%nl1, %nbi1, %nbs1, %all_len)
+  blk @try_prev
+    # Fallback: pair previous company line with this line's amount (multi-line receipt)
+    let %has_prev = G%all_len, %z
+    T%has_prev ? @do_prev() : @next_l()
+  blk @do_prev
+    let %clen2 = c^normalize(%all_txt, %z, %all_len, %cand)
+    let %m2_idx = c^match_one(%cand, %clen2, %c_amt_s, %z, %cal, %amt, %nr, %mv, %n0, %n1, %cc0, %cc1, %cents, %head, %next, %dp, %sc_p)
+    let %s2v = li%sc_p, %z
+    let %hit2 = G%m2_idx, %neg1
+    T%hit2 ? @upd2() : @next_l()
+  blk @upd2
+    let %bet2 = G%s2v, %best_sc
+    let %nbi2 = Q%bet2, %m2_idx, %best_idx
+    let %nbs2 = Q%bet2, %s2v, %best_sc
+    let %nl2 = !a%end, %one
+    J@loop(%nl2, %nbi2, %nbs2, %all_len)
+  blk @next_l
+    let %nlp = !a%end, %one
+    J@loop(%nlp, %best_idx, %best_sc, %all_len)
+  blk @done
+    let %has_b = G%best_idx, %neg1
+    T%has_b ? @emit_hit() : @emit_miss()
+  blk @emit_miss
+    Y8(%obuf)
+    Y8(%txt)
+    Y8(%tlen_p)
+    Y8(%sc_p)
+    Y8(%c_amt_s)
+    Y8(%all_txt)
+    let %mj = ks"{\"matched\":false,\"reason\":\"No matching company found in OCR output.\"}"
+    let %mjl = ki70
+    let %ml = c^append_bytes(%out, %z, %mj, %mjl)
+    R%ml
+  blk @emit_hit
+    let %h_s0 = li%s0, %best_idx
+    let %h_s1 = li%s1, %best_idx
+    let %h_n0 = li%n0, %best_idx
+    let %h_n1 = li%n1, %best_idx
+    let %h_b0 = li%b0, %best_idx
+    let %h_b1 = li%b1, %best_idx
+    let %h_amt = li%cents, %best_idx
+    let %bpi = c^lookup_period(%pv, %nbp, %mv, %h_b0, %h_b1, %bp_k0, %bp_k1, %bp_v0, %bp_v1)
+    let %ok_bp = G%bpi, %neg1
+    let %unk = ks"UNKNOWN"
+    let %unk_l = ki7
+    let %sh = ks"{\"matched\":true,\"company\":\""
+    let %lsh = ki27
+    let %o0 = c^append_bytes(%out, %z, %sh, %lsh)
+    let %o1 = c^append_range(%out, %o0, %mv, %h_n0, %h_n1)
+    let %ss = ks"\",\"stl_id\":\""
+    let %lss = ki12
+    let %o2 = c^append_bytes(%out, %o1, %ss, %lss)
+    let %o3 = c^append_range(%out, %o2, %mv, %h_s0, %h_s1)
+    let %sbn = ks"\",\"billing_number\":\""
+    let %lsbn = ki20
+    let %o4 = c^append_bytes(%out, %o3, %sbn, %lsbn)
+    let %o5 = c^append_range(%out, %o4, %mv, %h_b0, %h_b1)
+    let %sbp = ks"\",\"billing_period\":\""
+    let %lsbp = ki20
+    let %o6 = c^append_bytes(%out, %o5, %sbp, %lsbp)
+    T%ok_bp ? @hb_ok() : @hb_no()
+  blk @hb_ok
+    let %hbv0 = li%bp_v0, %bpi
+    let %hbv1 = li%bp_v1, %bpi
+    let %o7a = c^append_range(%out, %o6, %pv, %hbv0, %hbv1)
+    J@h_cf(%o7a)
+  blk @hb_no
+    let %o7b = c^append_bytes(%out, %o6, %unk, %unk_l)
+    J@h_cf(%o7b)
+  blk @h_cf %o7:i
+    let %scf = ks"\",\"confidence\":"
+    let %lscf = ki15
+    let %o8 = c^append_bytes(%out, %o7, %scf, %lscf)
+    let %c100 = ki100
+    let %sw = d%best_sc, %c100
+    let %sf = r%best_sc, %c100
+    let %o9 = c^append_i64(%out, %o8, %sw)
+    let %dot = ks"."
+    let %ldot = ki1
+    let %o10 = c^append_bytes(%out, %o9, %dot, %ldot)
+    let %c10b = ki10
+    let %flt = L%sf, %c10b
+    T%flt ? @hp_sc() : @hn_sc(%o10)
+  blk @hp_sc
+    let %c48 = ki48
+    p%out, %o10, %c48
+    let %o10p = !a%o10, %one
+    J@hn_sc(%o10p)
+  blk @hn_sc %os:i
+    let %o11 = c^append_i64(%out, %os, %sf)
+    let %sam = ks",\"amount_cents\":"
+    let %lsam = ki16
+    let %o12 = c^append_bytes(%out, %o11, %sam, %lsam)
+    let %o13 = c^append_i64(%out, %o12, %h_amt)
+    let %sfn = ks",\"filename\":\"SI_DASURECO_"
+    let %lsfn = ki25
+    let %o14 = c^append_bytes(%out, %o13, %sfn, %lsfn)
+    let %o15 = c^append_range(%out, %o14, %mv, %h_s0, %h_s1)
+    let %us = ks"_"
+    let %lus = ki1
+    let %o16 = c^append_bytes(%out, %o15, %us, %lus)
+    let %o17 = c^append_range(%out, %o16, %mv, %h_b0, %h_b1)
+    let %o18 = c^append_bytes(%out, %o17, %us, %lus)
+    T%ok_bp ? @hfb_ok() : @hfb_no()
+  blk @hfb_ok
+    let %hfb0 = li%bp_v0, %bpi
+    let %hfb1 = li%bp_v1, %bpi
+    let %o19a = c^append_range(%out, %o18, %pv, %hfb0, %hfb1)
+    J@h_dt(%o19a)
+  blk @hfb_no
+    let %o19b = c^append_bytes(%out, %o18, %unk, %unk_l)
+    J@h_dt(%o19b)
+  blk @h_dt %o19:i
+    let %o20 = c^append_bytes(%out, %o19, %us, %lus)
+    let %o21 = c^append_today_yyyymmdd(%out, %o20)
+    let %send = ks".pdf\"}"
+    let %lsend = ki6
+    let %o22 = c^append_bytes(%out, %o21, %send, %lsend)
+    Y8(%obuf)
+    Y8(%txt)
+    Y8(%tlen_p)
+    Y8(%sc_p)
+    Y8(%c_amt_s)
+    Y8(%all_txt)
+    R%o22
+
+# ---- pipeline.py + renamer.py file-ops + logger.py (Y41-Y47 POSIX) ----
+
+fn ^join_path ippp
+  blk @entry %dir:p %name:p %out:p
+    let %z = ki0
+    let %one = ki1
+    let %dl = c^c_strlen(%dir)
+    let %nl = c^c_strlen(%name)
+    let %p0 = c^append_bytes(%out, %z, %dir, %dl)
+    let %sl = ks"/"
+    let %sll = ki1
+    let %p1 = c^append_bytes(%out, %p0, %sl, %sll)
+    let %p2 = c^append_bytes(%out, %p1, %name, %nl)
+    p%out, %p2, %z
+    R%p2
+
+fn ^ends_with_pgm qp
+  blk @entry %name:p
+    let %len = c^c_strlen(%name)
+    let %c4 = ki4
+    let %short = L%len, %c4
+    T%short ? @no() : @chk()
+  blk @chk
+    let %off = !s%len, %c4
+    let %ext = ks".pgm"
+    let %ok = c^starts_with_p(%name, %off, %ext, %c4)
+    R%ok
+  blk @no
+    let %f = kq0
+    R%f
+
+fn ^unique_dst_path ippipp
+  blk @entry %dir:p %fname:p %flen:i %meta:p %out:p
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %c4 = ki4
+    let %_p0 = c^join_path(%dir, %fname, %out)
+    let %st0 = Y44(%out, %meta)
+    let %exists0 = E%st0, %z
+    T%exists0 ? @try_suffix() : @done()
+  blk @try_suffix
+    # Split stem and extension (assume .pdf at end)
+    let %stem_len = !s%flen, %c4
+    let %dl = c^c_strlen(%dir)
+    let %sl = ks"/"
+    let %lsl = ki1
+    let %us = ks"_"
+    let %lus = ki1
+    let %ext = ks".pdf"
+    let %lext = ki4
+    J@loop(%two)
+  blk @loop %n:i
+    let %o0 = c^append_bytes(%out, %z, %dir, %dl)
+    let %o1 = c^append_bytes(%out, %o0, %sl, %lsl)
+    let %o2 = c^append_bytes(%out, %o1, %fname, %stem_len)
+    let %o3 = c^append_bytes(%out, %o2, %us, %lus)
+    let %o4 = c^append_i64(%out, %o3, %n)
+    let %o5 = c^append_bytes(%out, %o4, %ext, %lext)
+    p%out, %o5, %z
+    let %st = Y44(%out, %meta)
+    let %exists = E%st, %z
+    T%exists ? @nxt() : @done_n()
+  blk @nxt
+    let %nn = !a%n, %one
+    J@loop(%nn)
+  blk @done
+    R%z
+  blk @done_n
+    R%n
+
+fn ^run_batch_dir ipppippppppppppppipppppp
+  blk @entry %in_dir:p %out_dir:p %mv:p %nr:i %s0:p %s1:p %n0:p %n1:p %b0:p %b1:p %cc0:p %cc1:p %cents:p %head:p %next:p %pv:p %nbp:i %bp_k0:p %bp_k1:p %bp_v0:p %bp_v1:p %cand:p %dp:p
+    let %z = ki0
+    let %one = ki1
+    let %np = kp0
+    let %sz4k = ki4096
+    let %c24 = ki24
+    let %meta = Y11(%c24)
+    let %name_buf = Y11(%sz4k)
+    let %src_path = Y11(%sz4k)
+    let %dst_path = Y11(%sz4k)
+    let %unk_dir = Y11(%sz4k)
+    let %fail_dir = Y11(%sz4k)
+    let %jbuf = Y11(%sz4k)
+    let %unk_s = ks"Unknown Billing Period"
+    let %fail_s = ks"Failed"
+    let %_u = c^join_path(%out_dir, %unk_s, %unk_dir)
+    let %_f = c^join_path(%out_dir, %fail_s, %fail_dir)
+    Y45(%out_dir)
+    Y45(%unk_dir)
+    Y45(%fail_dir)
+    let %it = Y41(%in_dir)
+    let %bad = E%it, %np
+    T-%bad ? @err() : @loop_init()
+  blk @err
+    let %em = ks"error: cannot open input directory\n"
+    let %el = ki35
+    Y10(%em, %el)
+    R%z
+  blk @loop_init
+    J@loop(%z, %z, %z)
+  blk @loop %total:i %matched:i %failed:i
+    let %has = Y42(%it, %name_buf, %meta)
+    let %eof = E%has, %z
+    T%eof ? @done() : @entry()
+  blk @entry
+    let %is_dir = li%meta, %z
+    let %is_f = E%is_dir, %z
+    T%is_f ? @chk_ext() : @loop(%total, %matched, %failed)
+  blk @chk_ext
+    let %is_pgm = c^ends_with_pgm(%name_buf)
+    T%is_pgm ? @process() : @loop(%total, %matched, %failed)
+  blk @process
+    let %_sp = c^join_path(%in_dir, %name_buf, %src_path)
+    let %jl = c^ocr_and_match_json(%src_path, %mv, %nr, %s0, %s1, %n0, %n1, %b0, %b1, %cc0, %cc1, %cents, %head, %next, %pv, %nbp, %bp_k0, %bp_k1, %bp_v0, %bp_v1, %cand, %dp, %jbuf)
+    p%jbuf, %jl, %z
+    let %s_tag = ks"BATCH ["
+    let %l_tag = ki7
+    Y9(%s_tag, %l_tag)
+    let %nbl = c^c_strlen(%name_buf)
+    Y9(%name_buf, %nbl)
+    let %s_arr = ks"] -> "
+    let %l_arr = ki5
+    Y9(%s_arr, %l_arr)
+    Y9(%jbuf, %jl)
+    let %snl = ks"\n"
+    let %lsnl = ki1
+    Y9(%snl, %lsnl)
+    let %nt = !a%total, %one
+    # Detect matched:true vs matched:false
+    let %m_key = ks"{\"matched\":true"
+    let %lmk = ki15
+    let %is_ok = c^starts_with_p(%jbuf, %z, %m_key, %lmk)
+    T%is_ok ? @on_hit() : @on_miss()
+  blk @on_hit
+    # Extract "filename":"..." from verdict JSON and move src -> out_dir/filename (with _2/_3 collision handling)
+    let %fn_key = ks"\"filename\":\""
+    let %lfk = ki12
+    let %fkp = c^find_substr(%jbuf, %z, %jl, %fn_key, %lfk)
+    let %c34 = ki34
+    let %qend = c^find_ch(%jbuf, %fkp, %jl, %c34)
+    let %fn_tmp = Y11(%sz4k)
+    let %_fc = c^append_range(%fn_tmp, %z, %jbuf, %fkp, %qend)
+    let %fn_len = !s%qend, %fkp
+    p%fn_tmp, %fn_len, %z
+    let %_dp = c^unique_dst_path(%out_dir, %fn_tmp, %fn_len, %meta, %dst_path)
+    let %_mv = Y47(%src_path, %dst_path)
+    Y8(%fn_tmp)
+    let %nm = !a%matched, %one
+    J@loop(%nt, %nm, %failed)
+  blk @on_miss
+    let %_fdp = c^join_path(%fail_dir, %name_buf, %dst_path)
+    let %_fmv = Y47(%src_path, %dst_path)
+    let %nf = !a%failed, %one
+    J@loop(%nt, %matched, %nf)
+  blk @done
+    Y43(%it)
+    let %s1 = ks"SUMMARY: total="
+    let %l1 = ki15
+    Y9(%s1, %l1)
+    x^print_i64(%total)
+    let %s2 = ks" matched="
+    let %l2 = ki9
+    Y9(%s2, %l2)
+    x^print_i64(%matched)
+    let %s3 = ks" failed="
+    let %l3 = ki8
+    Y9(%s3, %l3)
+    x^print_i64(%failed)
+    let %snl2 = ks"\n"
+    let %lsnl2 = ki1
+    Y9(%snl2, %lsnl2)
+    Y8(%meta)
+    Y8(%name_buf)
+    Y8(%src_path)
+    Y8(%dst_path)
+    Y8(%unk_dir)
+    Y8(%fail_dir)
+    Y8(%jbuf)
+    R%matched
+
+# ---- Pure-Air SHA-1 (FIPS 180-4) + Base64 (RFC 4648) + RFC 6455 WebSocket + Multipart Upload ----
+
+fn ^rotl32 iii
+  blk @entry %x:i %n:i
+    let %c32 = ki32
+    let %m32 = ki4294967295
+    let %xm = A%x, %m32
+    let %l = S%xm, %n
+    let %rn = !s%c32, %n
+    let %r = H%xm, %rn
+    let %o = O%l, %r
+    let %res = A%o, %m32
+    R%res
+
+fn ^sha1 vpip
+  blk @entry %msg:p %len:i %out20:p
+    let %z = ki0
+    let %one = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c7 = ki7
+    let %c8 = ki8
+    let %c14 = ki14
+    let %c16 = ki16
+    let %c20 = ki20
+    let %c24 = ki24
+    let %c30 = ki30
+    let %c32 = ki32
+    let %c40 = ki40
+    let %c60 = ki60
+    let %c64 = ki64
+    let %c80 = ki80
+    let %c128 = ki128
+    let %c255 = ki255
+    let %m32 = ki4294967295
+    # Pad buffer: ceil((len + 9) / 64) * 64
+    let %lp9 = !a%len, %c8
+    let %lp10 = !a%lp9, %one
+    let %rem64 = r%lp10, %c64
+    let %pad_need = !s%c64, %rem64
+    let %pad_z = E%rem64, %z
+    let %plen = Q%pad_z, %lp10, %lp10
+    let %plen2 = !a%lp10, %pad_need
+    let %tot = Q%pad_z, %plen, %plen2
+    let %buf = Y11(%tot)
+    J@zero_l(%z)
+  blk @zero_l %zi:i
+    let %okz = L%zi, %tot
+    T+%okz ? @zero_b() : @cp_l(%z)
+  blk @zero_b
+    p%buf, %zi, %z
+    let %nzi = !a%zi, %one
+    J@zero_l(%nzi)
+  blk @cp_l %ci:i
+    let %okc = L%ci, %len
+    T+%okc ? @cp_b() : @pad_end()
+  blk @cp_b
+    let %cb = g%msg, %ci
+    p%buf, %ci, %cb
+    let %nci = !a%ci, %one
+    J@cp_l(%nci)
+  blk @pad_end
+    p%buf, %len, %c128
+    let %bits = S%len, %c3
+    # Write 64-bit big-endian bit length into last 8 bytes
+    J@bl_l(%z)
+  blk @bl_l %bi:i
+    let %okb = L%bi, %c8
+    T+%okb ? @bl_b() : @hash_init()
+  blk @bl_b
+    let %sh_b = !s%c7, %bi
+    let %sh_bits = S%sh_b, %c3
+    let %bv = H%bits, %sh_bits
+    let %bmask = A%bv, %c255
+    let %toff = !s%tot, %c8
+    let %boff = !a%toff, %bi
+    p%buf, %boff, %bmask
+    let %nbi = !a%bi, %one
+    J@bl_l(%nbi)
+  blk @hash_init
+    let %sz640 = ki640
+    let %w = Y11(%sz640)
+    let %h0 = ki1732584193
+    let %h1 = ki4023233417
+    let %h2 = ki2562383102
+    let %h3 = ki271733878
+    let %h4 = ki3285377520
+    let %k0 = ki1518500249
+    let %k1 = ki1859775393
+    let %k2 = ki2400959708
+    let %k3 = ki3395469782
+    J@blk_l(%z, %h0, %h1, %h2, %h3, %h4)
+  blk @blk_l %off:i %a0:i %b0:i %c0:i %d0:i %e0:i
+    let %ok_blk = L%off, %tot
+    T+%ok_blk ? @load_w(%z) : @finish()
+  blk @load_w %wi:i
+    let %ok_w = L%wi, %c16
+    T+%ok_w ? @lw_b() : @exp_w(%c16)
+  blk @lw_b
+    let %wb = S%wi, %c2
+    let %wo = !a%off, %wb
+    let %x0 = g%buf, %wo
+    let %wo1 = !a%wo, %one
+    let %x1 = g%buf, %wo1
+    let %wo2 = !a%wo1, %one
+    let %x2 = g%buf, %wo2
+    let %wo3 = !a%wo2, %one
+    let %x3 = g%buf, %wo3
+    let %s0 = S%x0, %c24
+    let %s1 = S%x1, %c16
+    let %s2 = S%x2, %c8
+    let %o01 = O%s0, %s1
+    let %o23 = O%s2, %x3
+    let %wv = O%o01, %o23
+    w%w, %wi, %wv
+    let %nwi = !a%wi, %one
+    J@load_w(%nwi)
+  blk @exp_w %ei:i
+    let %ok_e = L%ei, %c80
+    T+%ok_e ? @ew_b() : @rnd_l(%z, %a0, %b0, %c0, %d0, %e0)
+  blk @ew_b
+    let %i3 = !s%ei, %c3
+    let %i8 = !s%ei, %c8
+    let %i14 = !s%ei, %c14
+    let %i16 = !s%ei, %c16
+    let %w3 = li%w, %i3
+    let %w8 = li%w, %i8
+    let %w14 = li%w, %i14
+    let %w16 = li%w, %i16
+    let %xx1 = X%w3, %w8
+    let %xx2 = X%w14, %w16
+    let %xx = X%xx1, %xx2
+    let %xr = c^rotl32(%xx, %one)
+    w%w, %ei, %xr
+    let %nei = !a%ei, %one
+    J@exp_w(%nei)
+  blk @rnd_l %ri:i %ra:i %rb:i %rc:i %rd:i %re:i
+    let %ok_r = L%ri, %c80
+    T+%ok_r ? @rnd_b() : @blk_upd()
+  blk @rnd_b
+    let %lt20 = L%ri, %c20
+    let %lt40 = L%ri, %c40
+    let %lt60 = L%ri, %c60
+    T%lt20 ? @f0() : @chk_f1()
+  blk @f0
+    let %bc1 = A%rb, %rc
+    let %nb = X%rb, %m32
+    let %nbd = A%nb, %rd
+    let %fv0 = O%bc1, %nbd
+    J@rnd_step(%fv0, %k0)
+  blk @chk_f1
+    T%lt40 ? @f1() : @chk_f2()
+  blk @f1
+    let %xbc = X%rb, %rc
+    let %fv1 = X%xbc, %rd
+    J@rnd_step(%fv1, %k1)
+  blk @chk_f2
+    T%lt60 ? @f2() : @f3()
+  blk @f2
+    let %m_bc = A%rb, %rc
+    let %m_bd = A%rb, %rd
+    let %m_cd = A%rc, %rd
+    let %m_1 = O%m_bc, %m_bd
+    let %fv2 = O%m_1, %m_cd
+    J@rnd_step(%fv2, %k2)
+  blk @f3
+    let %xbc3 = X%rb, %rc
+    let %fv3 = X%xbc3, %rd
+    J@rnd_step(%fv3, %k3)
+  blk @rnd_step %fval:i %kval:i
+    let %ar5 = c^rotl32(%ra, %c5)
+    let %wi_r = li%w, %ri
+    let %t1 = !a%ar5, %fval
+    let %t2 = !a%t1, %re
+    let %t3 = !a%t2, %kval
+    let %t4 = !a%t3, %wi_r
+    let %temp = A%t4, %m32
+    let %nrc = c^rotl32(%rb, %c30)
+    let %nri = !a%ri, %one
+    J@rnd_l(%nri, %temp, %ra, %nrc, %rc, %rd)
+  blk @blk_upd
+    let %u0 = !a%a0, %ra
+    let %na0 = A%u0, %m32
+    let %u1 = !a%b0, %rb
+    let %nb0 = A%u1, %m32
+    let %u2 = !a%c0, %rc
+    let %nc0 = A%u2, %m32
+    let %u3 = !a%d0, %rd
+    let %nd0 = A%u3, %m32
+    let %u4 = !a%e0, %re
+    let %ne0 = A%u4, %m32
+    let %noff = !a%off, %c64
+    J@blk_l(%noff, %na0, %nb0, %nc0, %nd0, %ne0)
+  blk @finish
+    x^put_be32(%out20, %z, %a0)
+    x^put_be32(%out20, %c4, %b0)
+    x^put_be32(%out20, %c8, %c0)
+    let %c12 = ki12
+    x^put_be32(%out20, %c12, %d0)
+    x^put_be32(%out20, %c16, %e0)
+    Y8(%buf)
+    Y8(%w)
+    R
+
+fn ^put_be32 vpii
+  blk @entry %out:p %off:i %v:i
+    let %one = ki1
+    let %c8 = ki8
+    let %c16 = ki16
+    let %c24 = ki24
+    let %c255 = ki255
+    let %v0 = H%v, %c24
+    let %b0 = A%v0, %c255
+    p%out, %off, %b0
+    let %o1 = !a%off, %one
+    let %v1 = H%v, %c16
+    let %b1 = A%v1, %c255
+    p%out, %o1, %b1
+    let %o2 = !a%o1, %one
+    let %v2 = H%v, %c8
+    let %b2 = A%v2, %c255
+    p%out, %o2, %b2
+    let %o3 = !a%o2, %one
+    let %b3 = A%v, %c255
+    p%out, %o3, %b3
+    R
+
+# Base64 encode exactly 20 bytes -> 28 bytes (for Sec-WebSocket-Accept)
+fn ^base64_enc20 vpp
+  blk @entry %in20:p %out28:p
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %four = ki4
+    let %six = ki6
+    let %c8 = ki8
+    let %c12 = ki12
+    let %c16 = ki16
+    let %c18 = ki18
+    let %c20 = ki20
+    let %c61 = ki61
+    let %c63 = ki63
+    let %tbl = ks"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    J@l(%z, %z)
+  blk @l %i:i %o:i
+    let %lt = L%i, %c18
+    T+%lt ? @tri() : @tail()
+  blk @tri
+    let %b0 = g%in20, %i
+    let %i1 = !a%i, %one
+    let %b1 = g%in20, %i1
+    let %i2 = !a%i1, %one
+    let %b2 = g%in20, %i2
+    let %s0 = S%b0, %c16
+    let %s1 = S%b1, %c8
+    let %t0 = O%s0, %s1
+    let %v = O%t0, %b2
+    let %k0 = H%v, %c18
+    let %m0 = A%k0, %c63
+    let %k1 = H%v, %c12
+    let %m1 = A%k1, %c63
+    let %k2 = H%v, %six
+    let %m2 = A%k2, %c63
+    let %m3 = A%v, %c63
+    let %e0 = g%tbl, %m0
+    let %e1 = g%tbl, %m1
+    let %e2 = g%tbl, %m2
+    let %e3 = g%tbl, %m3
+    p%out28, %o, %e0
+    let %o1 = !a%o, %one
+    p%out28, %o1, %e1
+    let %o2 = !a%o1, %one
+    p%out28, %o2, %e2
+    let %o3 = !a%o2, %one
+    p%out28, %o3, %e3
+    let %ni = !a%i, %three
+    let %no = !a%o, %four
+    J@l(%ni, %no)
+  blk @tail
+    let %tb0 = g%in20, %c18
+    let %c19 = ki19
+    let %tb1 = g%in20, %c19
+    let %ts0 = S%tb0, %c16
+    let %ts1 = S%tb1, %c8
+    let %tv = O%ts0, %ts1
+    let %tk0 = H%tv, %c18
+    let %tm0 = A%tk0, %c63
+    let %tk1 = H%tv, %c12
+    let %tm1 = A%tk1, %c63
+    let %tk2 = H%tv, %six
+    let %tm2 = A%tk2, %c63
+    let %te0 = g%tbl, %tm0
+    let %te1 = g%tbl, %tm1
+    let %te2 = g%tbl, %tm2
+    p%out28, %o, %te0
+    let %to1 = !a%o, %one
+    p%out28, %to1, %te1
+    let %to2 = !a%to1, %one
+    p%out28, %to2, %te2
+    let %to3 = !a%to2, %one
+    p%out28, %to3, %c61
+    R
+
+fn ^handle_ws vipipii
+  blk @entry %cfd:i %req:p %nreq:i %resp:p %nr:i %nbp:i
+    let %z = ki0
+    let %c13 = ki13
+    let %c20 = ki20
+    let %c28 = ki28
+    let %c129 = ki129
+    let %c256 = ki256
+    let %k_hdr = ks"Sec-WebSocket-Key: "
+    let %lk_hdr = ki19
+    let %kp = c^find_substr(%req, %z, %nreq, %k_hdr, %lk_hdr)
+    let %bad = L%kp, %z
+    T-%bad ? @no_ws() : @upgrade()
+  blk @no_ws
+    x^send_404(%cfd, %resp)
+    R
+  blk @upgrade
+    let %ke = c^find_ch(%req, %kp, %nreq, %c13)
+    let %klen = !s%ke, %kp
+    let %guid = ks"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    let %lguid = ki36
+    let %in_buf = Y11(%c256)
+    let %p0 = c^append_range(%in_buf, %z, %req, %kp, %ke)
+    let %in_len = c^append_bytes(%in_buf, %p0, %guid, %lguid)
+    let %dig = Y11(%c20)
+    x^sha1(%in_buf, %in_len, %dig)
+    let %acc = Y11(%c28)
+    x^base64_enc20(%dig, %acc)
+    let %h1 = ks"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+    let %lh1 = ki97
+    let %r0 = c^append_bytes(%resp, %z, %h1, %lh1)
+    let %r1 = c^append_bytes(%resp, %r0, %acc, %c28)
+    let %h2 = ks"\r\n\r\n"
+    let %lh2 = ki4
+    let %r2 = c^append_bytes(%resp, %r1, %h2, %lh2)
+    Y51(%cfd, %resp, %r2)
+    # Emit one RFC 6455 unmasked text frame (opcode 0x81) with live status JSON
+    let %p_j1 = ks"{\"type\":\"status\",\"engine\":\"air\",\"records\":"
+    let %lp_j1 = ki42
+    let %one = ki1
+    let %two = ki2
+    let %j0 = c^append_bytes(%resp, %two, %p_j1, %lp_j1)
+    let %j1 = c^append_i64(%resp, %j0, %nr)
+    let %p_j2 = ks",\"periods\":"
+    let %lp_j2 = ki11
+    let %j2 = c^append_bytes(%resp, %j1, %p_j2, %lp_j2)
+    let %j3 = c^append_i64(%resp, %j2, %nbp)
+    let %p_j3 = ks"}"
+    let %lp_j3 = ki1
+    let %jend = c^append_bytes(%resp, %j3, %p_j3, %lp_j3)
+    let %plen = !s%jend, %two
+    p%resp, %z, %c129
+    p%resp, %one, %plen
+    Y51(%cfd, %resp, %jend)
+    Y8(%in_buf)
+    Y8(%dig)
+    Y8(%acc)
+    R
+
+fn ^handle_upload vipip
+  blk @entry %cfd:i %req:p %nreq:i %resp:p
+    let %z = ki0
+    let %one = ki1
+    let %c13 = ki13
+    let %c34 = ki34
+    let %c4 = ki4
+    let %sz4k = ki4096
+    let %ct_json = ks"application/json"
+    let %l_json = ki16
+    let %bkey = ks"boundary="
+    let %lbkey = ki9
+    let %bp = c^find_substr(%req, %z, %nreq, %bkey, %lbkey)
+    let %no_b = L%bp, %z
+    T-%no_b ? @bad() : @parse_b()
+  blk @parse_b
+    let %be = c^find_ch(%req, %bp, %nreq, %c13)
+    let %blen = !s%be, %bp
+    # Find filename="..."
+    let %fkey = ks"filename=\""
+    let %lfkey = ki10
+    let %fp = c^find_substr(%req, %be, %nreq, %fkey, %lfkey)
+    let %no_f = L%fp, %z
+    T-%no_f ? @bad() : @parse_f()
+  blk @parse_f
+    let %fe = c^find_ch(%req, %fp, %nreq, %c34)
+    let %flen = !s%fe, %fp
+    # Body starts after \r\n\r\n following filename header
+    let %sep = ks"\r\n\r\n"
+    let %lsep = ki4
+    let %dstart = c^find_substr(%req, %fe, %nreq, %sep, %lsep)
+    let %no_d = L%dstart, %z
+    T-%no_d ? @bad() : @find_end()
+  blk @find_end
+    # Closing boundary marker: \r\n--<boundary>
+    let %cbuf = Y11(%sz4k)
+    let %pre = ks"\r\n--"
+    let %lpre = ki4
+    let %c0 = c^append_bytes(%cbuf, %z, %pre, %lpre)
+    let %clen = c^append_range(%cbuf, %c0, %req, %bp, %be)
+    let %dend_after = c^find_substr(%req, %dstart, %nreq, %cbuf, %clen)
+    let %dend = !s%dend_after, %clen
+    let %bad_e = L%dend_after, %z
+    let %dlen = !s%dend, %dstart
+    let %dptr = z%req, %dstart
+    Y8(%cbuf)
+    T-%bad_e ? @bad() : @save()
+  blk @save
+    let %outp = Y11(%sz4k)
+    let %pfx = ks"/tmp/air_upload_"
+    let %lpfx = ki16
+    let %p0 = c^append_bytes(%outp, %z, %pfx, %lpfx)
+    let %p1 = c^append_range(%outp, %p0, %req, %fp, %fe)
+    p%outp, %p1, %z
+    let %mw = ks"wb"
+    let %wfp = Y1(%outp, %mw)
+    let %np = kp0
+    let %wbad = E%wfp, %np
+    T-%wbad ? @bad_save() : @do_save()
+  blk @bad_save
+    Y8(%outp)
+    J@bad()
+  blk @do_save
+    Y3(%dptr, %dlen, %wfp)
+    Y4(%wfp)
+    let %body = Y11(%sz4k)
+    let %j1 = ks"{\"uploaded\":true,\"filename\":\""
+    let %lj1 = ki29
+    let %o0 = c^append_bytes(%body, %z, %j1, %lj1)
+    let %o1 = c^append_range(%body, %o0, %req, %fp, %fe)
+    let %j2 = ks"\",\"bytes\":"
+    let %lj2 = ki10
+    let %o2 = c^append_bytes(%body, %o1, %j2, %lj2)
+    let %o3 = c^append_i64(%body, %o2, %dlen)
+    let %j3 = ks",\"path\":\""
+    let %lj3 = ki9
+    let %o4 = c^append_bytes(%body, %o3, %j3, %lj3)
+    let %o5 = c^append_bytes(%body, %o4, %outp, %p1)
+    let %j4 = ks"\"}"
+    let %lj4 = ki2
+    let %o6 = c^append_bytes(%body, %o5, %j4, %lj4)
+    x^send_http(%cfd, %resp, %ct_json, %l_json, %body, %o6)
+    Y8(%outp)
+    Y8(%body)
+    R
+  blk @bad
+    let %eb = ks"{\"uploaded\":false,\"reason\":\"invalid multipart payload\"}"
+    let %leb = ki55
+    x^send_http(%cfd, %resp, %ct_json, %l_json, %eb, %leb)
+    R

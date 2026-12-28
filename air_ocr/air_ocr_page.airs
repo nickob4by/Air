@@ -1,0 +1,3447 @@
+# Air OCR — Stage 3: Full multi-line receipt page OCR (pure Air, zero C, zero Python, zero FFI)
+# Otsu adaptive threshold + thin-rule suppression + XY projection + bilinear H=48 crop + PP-OCRv4 v8f32!
+
+fn ^main i
+  blk @entry
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %a1 = Y7(%c1)
+    let %a2 = Y7(%c2)
+    let %np = kp0
+    let %bad1 = E%a1, %np
+    let %bad2 = E%a2, %np
+    let %bad = O%bad1, %bad2
+    T-%bad ? @usage() : @start()
+  blk @usage
+    let %u = ks"usage: air_ocr_page <rec_ppv4.bocr> <page.pgm>\n"
+    let %ul = ki48
+    Y10(%u, %ul)
+    R%c1
+  blk @start
+    let %t0 = Y38()
+    let %c8 = ki8
+    let %sz_p = ki1056
+    let %t_ptrs = Y11(%sz_p)
+    let %t_lens = Y11(%sz_p)
+    let %t_s0 = Y11(%sz_p)
+    let %t_s1 = Y11(%sz_p)
+    let %t_s2 = Y11(%sz_p)
+    let %t_s3 = Y11(%sz_p)
+    let %ok_m = c^load_bpr4_f32(%a1, %t_ptrs, %t_lens, %t_s0, %t_s1, %t_s2, %t_s3)
+    T-%ok_m ? @load_img() : @err_m()
+  blk @err_m
+    let %em = ks"error: failed to load BPR4 model\n"
+    let %eml = ki33
+    Y10(%em, %eml)
+    R%c1
+  blk @load_img
+    let %w_p = Y11(%c8)
+    let %h_p = Y11(%c8)
+    let %gray = c^load_pgm_f32(%a2, %w_p, %h_p)
+    let %bad_i = E%gray, %np
+    T-%bad_i ? @err_i() : @repack()
+  blk @err_i
+    let %ei = ks"error: failed to load PGM image\n"
+    let %eil = ki33
+    Y10(%ei, %eil)
+    R%c1
+  blk @repack
+    let %img_w = li%w_p, %c0
+    let %img_h = li%h_p, %c0
+    let %stem_sz = ki576
+    let %stem_w = Y11(%stem_sz)
+    let %t0_raw = lp%t_ptrs, %c0
+    x^collapse_stem_f32(%t0_raw, %stem_w)
+    x^repack_all_f32(%t_ptrs, %t_s0, %t_s1, %t_s2, %t_s3)
+    let %t1 = Y38()
+    let %bx0 = Y11(%sz_p)
+    let %by0 = Y11(%sz_p)
+    let %bx1 = Y11(%sz_p)
+    let %by1 = Y11(%sz_p)
+    let %nboxes = c^detect_lines_fast(%gray, %img_h, %img_w, %bx0, %by0, %bx1, %by1)
+    let %t2 = Y38()
+    let %out_buf = Y11(%sz_p)
+    let %c1m = ki1000000
+    let %load_ns = !s%t1, %t0
+    let %load_ms = d%load_ns, %c1m
+    let %det_ns = !s%t2, %t1
+    let %det_us = ki1000
+    let %det_usv = d%det_ns, %det_us
+    let %s1 = ks"air_ocr_page: "
+    let %l1 = ki14
+    Y9(%s1, %l1)
+    x^print_i64(%img_w)
+    let %sx = ks"x"
+    let %lx = ki1
+    Y9(%sx, %lx)
+    x^print_i64(%img_h)
+    let %s2 = ks" load="
+    let %l2 = ki6
+    Y9(%s2, %l2)
+    x^print_i64(%load_ms)
+    let %s3 = ks"ms det="
+    let %l3 = ki7
+    Y9(%s3, %l3)
+    x^print_i64(%det_usv)
+    let %s4 = ks"us boxes="
+    let %l4 = ki9
+    Y9(%s4, %l4)
+    x^print_i64(%nboxes)
+    let %snl = ks"\n"
+    let %lnl = ki1
+    Y9(%snl, %lnl)
+    # Allocate per-line contexts (11 * 8 = 88 bytes each) + thread handle array
+    let %c11 = ki11
+    let %c88 = ki88
+    let %c256 = ki256
+    let %th_b = !m%nboxes, %c8
+    let %ths = Y11(%th_b)
+    let %ctxs_b = !m%nboxes, %c8
+    let %ctxs = Y11(%ctxs_b)
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c6 = ki6
+    let %c7 = ki7
+    let %c9 = ki9
+    let %c10 = ki10
+    let %wid = ki1
+    J@spawn_l(%c0)
+  blk @spawn_l %si:i
+    let %slt = L%si, %nboxes
+    T+%slt ? @spawn_one() : @join_init()
+  blk @spawn_one
+    let %ctx = Y11(%c88)
+    let %ob = Y11(%c256)
+    let %x0 = li%bx0, %si
+    let %y0 = li%by0, %si
+    let %x1 = li%bx1, %si
+    let %y1 = li%by1, %si
+    w%ctx, %c0, %gray
+    w%ctx, %c1, %img_h
+    w%ctx, %c2, %img_w
+    w%ctx, %c3, %x0
+    w%ctx, %c4, %y0
+    w%ctx, %c5, %x1
+    w%ctx, %c6, %y1
+    w%ctx, %c7, %stem_w
+    w%ctx, %c8, %t_ptrs
+    w%ctx, %c9, %ob
+    w%ctxs, %si, %ctx
+    let %th = Y63(%wid, %ctx)
+    w%ths, %si, %th
+    let %nsi = !a%si, %c1
+    J@spawn_l(%nsi)
+  blk @join_init
+    J@bloop(%c0)
+  blk @bloop %bi:i
+    let %blt = L%bi, %nboxes
+    T+%blt ? @brec() : @done()
+  blk @brec
+    let %thj = li%ths, %bi
+    Y64(%thj)
+    let %jctx = lp%ctxs, %bi
+    let %jx0 = li%jctx, %c3
+    let %jy0 = li%jctx, %c4
+    let %job = lp%jctx, %c9
+    let %jolen = li%jctx, %c10
+    let %sl1 = ks"  ["
+    let %ll1 = ki3
+    Y9(%sl1, %ll1)
+    x^print_i64(%jx0)
+    let %scm = ks", "
+    let %lcm = ki2
+    Y9(%scm, %lcm)
+    x^print_i64(%jy0)
+    let %sl2 = ks"] "
+    let %ll2 = ki2
+    Y9(%sl2, %ll2)
+    Y9(%job, %jolen)
+    Y9(%snl, %lnl)
+    Y8(%job)
+    Y8(%jctx)
+    let %nbi = !a%bi, %c1
+    J@bloop(%nbi)
+  blk @done
+    let %t3 = Y38()
+    let %rec_ns = !s%t3, %t2
+    let %rec_ms = d%rec_ns, %c1m
+    let %tot_ns = !s%t3, %t1
+    let %tot_ms = d%tot_ns, %c1m
+    let %sd1 = ks"  total="
+    let %ld1 = ki8
+    Y9(%sd1, %ld1)
+    x^print_i64(%tot_ms)
+    let %sd2 = ks"ms (rec="
+    let %ld2 = ki8
+    Y9(%sd2, %ld2)
+    x^print_i64(%rec_ms)
+    let %sd3 = ks"ms, parallel)\n"
+    let %ld3 = ki14
+    Y9(%sd3, %ld3)
+    Y8(%ths)
+    Y8(%ctxs)
+    R%c0
+
+# f1: pthread worker entry (i64 -> ptr) — runs crop + resize + PP-OCRv4 v8f32 for one line box!
+fn ^ocr_worker ip
+  blk @entry %ctx:p
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c6 = ki6
+    let %c7 = ki7
+    let %c8 = ki8
+    let %c9 = ki9
+    let %c10 = ki10
+    let %c48 = ki48
+    let %gray = lp%ctx, %c0
+    let %img_h = li%ctx, %c1
+    let %img_w = li%ctx, %c2
+    let %x0 = li%ctx, %c3
+    let %y0 = li%ctx, %c4
+    let %x1 = li%ctx, %c5
+    let %y1 = li%ctx, %c6
+    let %stem_w = lp%ctx, %c7
+    let %t_ptrs = lp%ctx, %c8
+    let %out_buf = lp%ctx, %c9
+    let %tw_p = Y11(%c8)
+    let %line = c^crop_resize_48(%gray, %img_h, %img_w, %x0, %y0, %x1, %y1, %tw_p)
+    let %lw = li%tw_p, %c0
+    let %olen = c^run_ppv4_f32(%line, %c48, %lw, %stem_w, %t_ptrs, %out_buf)
+    w%ctx, %c10, %olen
+    Y8(%line)
+    Y8(%tw_p)
+    R%c0
+
+# Fast-path Otsu adaptive threshold + thin horizontal rule suppression + XY line projection.
+# Returns number of detected line boxes written to (bx0, by0, bx1, by1).
+fn ^detect_lines_fast iPiiPPPP
+  blk @entry %gray:p %h:i %w:i %bx0:p %by0:p %bx1:p %by1:p
+    let %z = ki0
+    let %one = ki1
+    let %c2 = ki2
+    let %c4 = ki4
+    let %c6 = ki6
+    let %c8 = ki8
+    let %c255 = ki255
+    let %c256 = ki256
+    let %e_half = ke0.5
+    let %e_255 = ke255.0
+    let %e_zero = ke0.0
+    let %npix = !m%h, %w
+    let %bins_b = !m%c256, %c8
+    let %bins = Y11(%bins_b)
+    J@hl(%z)
+  blk @hl %hi:i
+    let %hlt = L%hi, %npix
+    T+%hlt ? @hs() : @otsu_tot()
+  blk @hs
+    let %gv = le%gray, %hi
+    # gray is in [-1, +1]; map to [0, 255]
+    let %e_one = ke1.0
+    let %g01 = !a%gv, %e_one
+    let %g2 = !m%g01, %e_half
+    let %gs = !m%g2, %e_255
+    let %bi0 = Ci%gs
+    let %lo = L%bi0, %z
+    let %bi1 = Q%lo, %z, %bi0
+    let %hi_c = G%bi1, %c255
+    let %bi = Q%hi_c, %c255, %bi1
+    let %bc = li%bins, %bi
+    let %nbc = !a%bc, %one
+    w%bins, %bi, %nbc
+    let %nhi = !a%hi, %one
+    J@hl(%nhi)
+  blk @otsu_tot
+    let %f0 = kf0.0
+    J@sa(%z, %f0)
+  blk @sa %si:i %sall:f
+    let %slt = L%si, %c256
+    T+%slt ? @sas() : @otsu_scan()
+  blk @sas
+    let %sc = li%bins, %si
+    let %scf = Cf%sc
+    let %sif = Cf%si
+    let %pr = !m%sif, %scf
+    let %nsa = !a%sall, %pr
+    let %nsi = !a%si, %one
+    J@sa(%nsi, %nsa)
+  blk @otsu_scan
+    let %totf = Cf%npix
+    let %c128 = ki128
+    J@ol(%z, %f0, %f0, %f0, %c128)
+  blk @ol %t:i %wbg:f %sbg:f %bvar:f %bt:i
+    let %tlt = L%t, %c256
+    T+%tlt ? @ob() : @thresh()
+  blk @ob
+    let %bc2 = li%bins, %t
+    let %bc2f = Cf%bc2
+    let %nwbg = !a%wbg, %bc2f
+    let %wpos = G%nwbg, %f0
+    T%wpos ? @ob2() : @onext(%nwbg, %sbg, %bvar, %bt)
+  blk @ob2
+    let %wfg = !s%totf, %nwbg
+    let %wfpos = G%wfg, %f0
+    T%wfpos ? @ob3() : @thresh()
+  blk @ob3
+    let %tf = Cf%t
+    let %tp = !m%tf, %bc2f
+    let %nsbg = !a%sbg, %tp
+    let %mbg = !d%nsbg, %nwbg
+    let %sfg = !s%sall, %nsbg
+    let %mfg = !d%sfg, %wfg
+    let %df = !s%mbg, %mfg
+    let %d2 = !m%df, %df
+    let %ww = !m%nwbg, %wfg
+    let %vb = !m%ww, %d2
+    let %better = G%vb, %bvar
+    let %nbv = Q%better, %vb, %bvar
+    let %nbt = Q%better, %t, %bt
+    J@onext(%nwbg, %nsbg, %nbv, %nbt)
+  blk @onext %nw:f %ns:f %nb:f %ntt:i
+    let %nt = !a%t, %one
+    J@ol(%nt, %nw, %ns, %nb, %ntt)
+  blk @thresh
+    Y8(%bins)
+    # cutoff = (bt / 255.0) * 2.0 - 1.0  (matches [-1, +1] normalized gray)
+    let %btf = Cf%bt
+    let %f255 = kf255.0
+    let %f2 = kf2.0
+    let %f1 = kf1.0
+    let %tv0 = !d%btf, %f255
+    let %tv1 = !m%tv0, %f2
+    let %tv = !s%tv1, %f1
+    let %cut = Ce%tv
+    let %rib = !m%h, %c8
+    let %row_ink = Y11(%rib)
+    let %row_rule = Y11(%rib)
+    let %rule_len = d%w, %c4
+    J@rl(%z)
+  blk @rl %y:i
+    let %ylt = L%y, %h
+    T+%ylt ? @ry_init() : @rule_pass()
+  blk @ry_init
+    let %rbase = !m%y, %w
+    J@xl(%z, %z, %z, %z)
+  blk @xl %x:i %cnt:i %run:i %mrun:i
+    let %xlt = L%x, %w
+    T+%xlt ? @xs() : @ry_save()
+  blk @xs
+    let %gi = !a%rbase, %x
+    let %pv = le%gray, %gi
+    let %ink = L%pv, %cut
+    let %ncnt = Q%ink, %one, %z
+    let %cnt2 = !a%cnt, %ncnt
+    let %r1 = !a%run, %one
+    let %nrun = Q%ink, %r1, %z
+    let %rmax = G%nrun, %mrun
+    let %nmrun = Q%rmax, %nrun, %mrun
+    let %nx = !a%x, %one
+    J@xl(%nx, %cnt2, %nrun, %nmrun)
+  blk @ry_save
+    w%row_ink, %y, %cnt
+    let %is_w = G%mrun, %rule_len
+    let %wf = Q%is_w, %one, %z
+    w%row_rule, %y, %wf
+    let %ny = !a%y, %one
+    J@rl(%ny)
+  blk @rule_pass
+    # Suppress thin horizontal divider rules (wide contiguous run, height <= 6px)
+    J@bp_init(%z, %z, %z, %z, %z)
+  blk @bp_init %by:i %in_b:i %b0y:i %last:i %nb:i
+    let %bylt = L%by, %h
+    T+%bylt ? @bp_row() : @bp_end()
+  blk @bp_row
+    let %ri = li%row_ink, %by
+    let %rr = li%row_rule, %by
+    let %not_r = E%rr, %z
+    let %ge2 = G%ri, %one
+    let %act = A%not_r, %ge2
+    T%act ? @bp_act() : @bp_inact()
+  blk @bp_act
+    let %was_in = E%in_b, %one
+    let %nb0 = Q%was_in, %b0y, %by
+    let %nby = !a%by, %one
+    J@bp_init(%nby, %one, %nb0, %by, %nb)
+  blk @bp_inact
+    let %lgap = !a%last, %c2
+    let %gap = G%by, %lgap
+    let %is_in = E%in_b, %one
+    let %end_b = A%is_in, %gap
+    T%end_b ? @bp_flush() : @bp_stay()
+  blk @bp_flush
+    let %l1 = !a%last, %one
+    let %bh = !s%l1, %b0y
+    let %c5 = ki5
+    let %tall = G%bh, %c5
+    T%tall ? @bp_emit() : @bp_drop()
+  blk @bp_emit
+    let %nbe = c^tighten_and_save(%gray, %h, %w, %cut, %b0y, %l1, %bx0, %by0, %bx1, %by1, %nb)
+    let %nby2 = !a%by, %one
+    J@bp_init(%nby2, %z, %z, %z, %nbe)
+  blk @bp_drop
+    let %nby3 = !a%by, %one
+    J@bp_init(%nby3, %z, %z, %z, %nb)
+  blk @bp_stay
+    let %nby4 = !a%by, %one
+    J@bp_init(%nby4, %in_b, %b0y, %last, %nb)
+  blk @bp_end
+    let %still = E%in_b, %one
+    T%still ? @bp_fin() : @ret_nb()
+  blk @bp_fin
+    let %fl1 = !a%last, %one
+    let %fbh = !s%fl1, %b0y
+    let %c5b = ki5
+    let %ftall = G%fbh, %c5b
+    T%ftall ? @bp_femit() : @ret_nb()
+  blk @bp_femit
+    let %nbf = c^tighten_and_save(%gray, %h, %w, %cut, %b0y, %fl1, %bx0, %by0, %bx1, %by1, %nb)
+    Y8(%row_ink)
+    Y8(%row_rule)
+    R%nbf
+  blk @ret_nb
+    Y8(%row_ink)
+    Y8(%row_rule)
+    R%nb
+
+fn ^tighten_and_save iPiieiiPPPPi
+  blk @entry %gray:p %h:i %w:i %cut:e %y0:i %y1:i %bx0:p %by0:p %bx1:p %by1:p %nb:i
+    let %z = ki0
+    let %one = ki1
+    let %c4 = ki4
+    let %c6 = ki6
+    let %neg1 = ki-1
+    J@yl(%y0, %w, %neg1)
+  blk @yl %y:i %minx:i %maxx:i
+    let %ylt = L%y, %y1
+    T+%ylt ? @yb() : @done()
+  blk @yb
+    let %rb = !m%y, %w
+    J@xl(%z, %minx, %maxx)
+  blk @xl %x:i %mnx:i %mxx:i
+    let %xlt = L%x, %w
+    T+%xlt ? @xs() : @yn()
+  blk @xs
+    let %gi = !a%rb, %x
+    let %pv = le%gray, %gi
+    let %ink = L%pv, %cut
+    let %lmn = L%x, %mnx
+    let %u_mn = A%ink, %lmn
+    let %nmn = Q%u_mn, %x, %mnx
+    let %gmx = G%x, %mxx
+    let %u_mx = A%ink, %gmx
+    let %nmx = Q%u_mx, %x, %mxx
+    let %nx = !a%x, %one
+    J@xl(%nx, %nmn, %nmx)
+  blk @yn
+    let %ny = !a%y, %one
+    J@yl(%ny, %mnx, %mxx)
+  blk @done
+    let %ok = G%maxx, %minx
+    T%ok ? @save() : @skip()
+  blk @save
+    # Add small padding so glyphs never clip edges (matches PP-OCRv4 crop margin)
+    let %px0_t = !s%minx, %c6
+    let %l0 = L%px0_t, %z
+    let %px0 = Q%l0, %z, %px0_t
+    let %px1_t = !a%maxx, %c6
+    let %g1 = G%px1_t, %w
+    let %px1 = Q%g1, %w, %px1_t
+    let %py0_t = !s%y0, %c4
+    let %ly0 = L%py0_t, %z
+    let %py0 = Q%ly0, %z, %py0_t
+    let %py1_t = !a%y1, %c4
+    let %gy1 = G%py1_t, %h
+    let %py1 = Q%gy1, %h, %py1_t
+    w%bx0, %nb, %px0
+    w%by0, %nb, %py0
+    w%bx1, %nb, %px1
+    w%by1, %nb, %py1
+    let %nnb = !a%nb, %one
+    R%nnb
+  blk @skip
+    R%nb
+
+# Bilinear crop & resize region [x0..x1, y0..y1] -> [48, target_w] f32 buffer.
+fn ^crop_resize_48 pPiiiiiip
+  blk @entry %gray:p %h:i %w:i %x0:i %y0:i %x1:i %y1:i %out_w:p
+    let %z = ki0
+    let %one = ki1
+    let %c4 = ki4
+    let %c48 = ki48
+    let %bw = !s%x1, %x0
+    let %bh = !s%y1, %y0
+    let %tw0 = !m%bw, %c48
+    let %tw1 = d%tw0, %bh
+    let %c16 = ki16
+    let %small = L%tw1, %c16
+    let %tw = Q%small, %c16, %tw1
+    w%out_w, %z, %tw
+    let %n = !m%c48, %tw
+    let %nb = !m%n, %c4
+    let %out = Y0(%nb)
+    let %bhe = Ce%bh
+    let %bwe = Ce%bw
+    let %e48 = ke48.0
+    let %twe = Ce%tw
+    let %sy = !d%bhe, %e48
+    let %sx = !d%bwe, %twe
+    let %ehalf = ke0.5
+    let %e1 = ke1.0
+    let %e0 = ke0.0
+    let %h1 = !s%h, %one
+    let %w1 = !s%w, %one
+    J@oy(%z)
+  blk @oy %dy:i
+    let %ylt = L%dy, %c48
+    T+%ylt ? @oy_b() : @done()
+  blk @oy_b
+    let %dye = Ce%dy
+    let %yc0 = !a%dye, %ehalf
+    let %yc1 = !m%yc0, %sy
+    let %yc2 = !s%yc1, %ehalf
+    let %y0f = Ce%y0
+    let %fy = !a%yc2, %y0f
+    let %fyi = Ci%fy
+    let %yl0 = L%fyi, %z
+    let %iy0 = Q%yl0, %z, %fyi
+    let %yg1 = G%iy0, %h1
+    let %iy0c = Q%yg1, %h1, %iy0
+    let %iy0e = Ce%iy0c
+    let %wy1_t = !s%fy, %iy0e
+    let %wl0 = L%wy1_t, %e0
+    let %wy1_a = Q%wl0, %e0, %wy1_t
+    let %wg1 = G%wy1_a, %e1
+    let %wy1 = Q%wg1, %e1, %wy1_a
+    let %wy0 = !s%e1, %wy1
+    let %iy1_t = !a%iy0c, %one
+    let %y1g = G%iy1_t, %h1
+    let %iy1 = Q%y1g, %h1, %iy1_t
+    let %r0 = !m%iy0c, %w
+    let %r1 = !m%iy1, %w
+    let %dr = !m%dy, %tw
+    J@ox(%z)
+  blk @ox %dx:i
+    let %xlt = L%dx, %tw
+    T+%xlt ? @ox_b() : @oy_n()
+  blk @ox_b
+    let %dxe = Ce%dx
+    let %xc0 = !a%dxe, %ehalf
+    let %xc1 = !m%xc0, %sx
+    let %xc2 = !s%xc1, %ehalf
+    let %x0f = Ce%x0
+    let %fx = !a%xc2, %x0f
+    let %fxi = Ci%fx
+    let %xl0 = L%fxi, %z
+    let %ix0 = Q%xl0, %z, %fxi
+    let %xg1 = G%ix0, %w1
+    let %ix0c = Q%xg1, %w1, %ix0
+    let %ix0e = Ce%ix0c
+    let %wx1_t = !s%fx, %ix0e
+    let %xwl0 = L%wx1_t, %e0
+    let %wx1_a = Q%xwl0, %e0, %wx1_t
+    let %xwg1 = G%wx1_a, %e1
+    let %wx1 = Q%xwg1, %e1, %wx1_a
+    let %wx0 = !s%e1, %wx1
+    let %ix1_t = !a%ix0c, %one
+    let %x1g = G%ix1_t, %w1
+    let %ix1 = Q%x1g, %w1, %ix1_t
+    let %i00 = !a%r0, %ix0c
+    let %i01 = !a%r0, %ix1
+    let %i10 = !a%r1, %ix0c
+    let %i11 = !a%r1, %ix1
+    let %p00 = le%gray, %i00
+    let %p01 = le%gray, %i01
+    let %p10 = le%gray, %i10
+    let %p11 = le%gray, %i11
+    let %t0a = !m%p00, %wx0
+    let %t0b = !m%p01, %wx1
+    let %top = !a%t0a, %t0b
+    let %t1a = !m%p10, %wx0
+    let %t1b = !m%p11, %wx1
+    let %bot = !a%t1a, %t1b
+    let %va = !m%top, %wy0
+    let %vb = !m%bot, %wy1
+    let %val = !a%va, %vb
+    let %di = !a%dr, %dx
+    w%out, %di, %val
+    let %ndx = !a%dx, %one
+    J@ox(%ndx)
+  blk @oy_n
+    let %ndy = !a%dy, %one
+    J@oy(%ndy)
+  blk @done
+    R%out
+
+fn ^print_i64 vi
+  blk @entry %x:i
+    let %cap = ki32
+    let %buf = Y0(%cap)
+    let %z = ki0
+    let %is_z = E%x, %z
+    T%is_z ? @zero() : @nz()
+  blk @zero
+    let %c48 = ki48
+    p%buf, %z, %c48
+    let %one = ki1
+    Y9(%buf, %one)
+    Y8(%buf)
+    R
+  blk @nz
+    let %k31 = ki31
+    J@loop(%x, %k31)
+  blk @loop %v:i %pos:i
+    let %gt = G%v, %z
+    T+%gt ? @step() : @emit()
+  blk @step
+    let %ten = ki10
+    let %rem = r%v, %ten
+    let %nv = d%v, %ten
+    let %z48 = ki48
+    let %ch = !a%rem, %z48
+    p%buf, %pos, %ch
+    let %m1 = ki1
+    let %npos = !s%pos, %m1
+    J@loop(%nv, %npos)
+  blk @emit
+    let %one2 = ki1
+    let %start = !a%pos, %one2
+    let %ptr = z%buf, %start
+    let %k31b = ki31
+    let %len = !s%k31b, %pos
+    Y9(%ptr, %len)
+    Y8(%buf)
+    R
+
+fn ^exp_f64 ff
+  blk @entry %x:f
+    let %f_neg = kf-80.0
+    let %f_pos = kf80.0
+    let %lo = L%x, %f_neg
+    let %x1 = Q%lo, %f_neg, %x
+    let %hi = G%x1, %f_pos
+    let %x2 = Q%hi, %f_pos, %x1
+    let %inv_ln2 = kf1.4426950408889634
+    let %ln2 = kf0.6931471805599453
+    let %f_half = kf0.5
+    let %f_nhalf = kf-0.5
+    let %f_z = kf0.0
+    let %scaled = !m%x2, %inv_ln2
+    let %is_n = L%scaled, %f_z
+    let %adj = Q%is_n, %f_nhalf, %f_half
+    let %sp = !a%scaled, %adj
+    let %k = Ci%sp
+    let %kf = Cf%k
+    let %kln2 = !m%kf, %ln2
+    let %r = !s%x2, %kln2
+    let %f1 = kf1.0
+    let %c6 = kf0.001388888888888889
+    let %c5 = kf0.008333333333333333
+    let %c4 = kf0.041666666666666664
+    let %c3 = kf0.16666666666666666
+    let %c2 = kf0.5
+    let %p6 = !m%r, %c6
+    let %p5a = !a%p6, %c5
+    let %p5 = !m%r, %p5a
+    let %p4a = !a%p5, %c4
+    let %p4 = !m%r, %p4a
+    let %p3a = !a%p4, %c3
+    let %p3 = !m%r, %p3a
+    let %p2a = !a%p3, %c2
+    let %p2 = !m%r, %p2a
+    let %p1a = !a%p2, %f1
+    let %p1 = !m%r, %p1a
+    let %er = !a%p1, %f1
+    let %z = ki0
+    let %one = ki1
+    let %f2 = kf2.0
+    let %f_h = kf0.5
+    let %neg_k = L%k, %z
+    let %ak = !s%z, %k
+    let %cnt = Q%neg_k, %ak, %k
+    let %fac = Q%neg_k, %f_h, %f2
+    J@pow(%er, %z)
+  blk @pow %acc:f %i:i
+    let %lt = L%i, %cnt
+    T+%lt ? @pstep() : @done()
+  blk @pstep
+    let %nacc = !m%acc, %fac
+    let %ni = !a%i, %one
+    J@pow(%nacc, %ni)
+  blk @done
+    R%acc
+
+fn ^hard_sig_e ee
+  blk @entry %x:e
+    let %inv6 = ke0.16666667
+    let %half = ke0.5
+    let %zero = ke0.0
+    let %one = ke1.0
+    let %p = !m%x, %inv6
+    let %t = !a%p, %half
+    let %lo = L%t, %zero
+    let %t1 = Q%lo, %zero, %t
+    let %hi = G%t1, %one
+    let %t2 = Q%hi, %one, %t1
+    R%t2
+
+fn ^hard_swish_e ee
+  blk @entry %x:e
+    let %g = c^hard_sig_e(%x)
+    let %r = !m%x, %g
+    R%r
+
+fn ^swish_e ee
+  blk @entry %x:e
+    let %xf = Cf%x
+    let %f0 = kf0.0
+    let %f1 = kf1.0
+    let %nx = !s%f0, %xf
+    let %e = c^exp_f64(%nx)
+    let %den = !a%f1, %e
+    let %sig = !d%f1, %den
+    let %r = !m%xf, %sig
+    let %re = Ce%r
+    R%re
+
+fn ^load_bpr4_f32 qppppppp
+  blk @entry %path:p %ptrs:p %lens:p %s0:p %s1:p %s2:p %s3:p
+    let %mode = ks"rb"
+    let %fp = Y1(%path, %mode)
+    let %np = kp0
+    let %bad = E%fp, %np
+    T-%bad ? @fail() : @read()
+  blk @fail
+    let %qf = kq0
+    R%qf
+  blk @read
+    let %cap = ki16777216
+    let %buf = Y0(%cap)
+    let %nread = Y2(%buf, %cap, %fp)
+    Y4(%fp)
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c8 = ki8
+    let %c12 = ki12
+    let %cnt_u = Y25(%buf, %c8)
+    let %cnt = Ci%cnt_u
+    let %c132 = ki132
+    let %okc = E%cnt, %c132
+    T-%okc ? @loop_init() : @fail()
+  blk @loop_init
+    J@loop(%c0, %c12)
+  blk @loop %i:i %pos:i
+    let %lt = L%i, %cnt
+    T+%lt ? @one() : @ok()
+  blk @one
+    let %ru = Y25(%buf, %pos)
+    let %rank = Ci%ru
+    let %p0 = !a%pos, %c4
+    let %sh_b = !m%rank, %c4
+    let %p_dl = !a%p0, %sh_b
+    let %dl_u = Y25(%buf, %p_dl)
+    let %dlen = Ci%dl_u
+    let %p_data = !a%p_dl, %c4
+    let %d_bytes = !m%dlen, %c4
+    let %has0 = G%rank, %c0
+    let %r0u = Y25(%buf, %p0)
+    let %r0 = Ci%r0u
+    let %r0f = Q%has0, %r0, %c0
+    w%s0, %i, %r0f
+    let %has1 = G%rank, %c1
+    let %p1 = !a%p0, %c4
+    let %q1 = Q%has1, %p1, %p0
+    let %r1u = Y25(%buf, %q1)
+    let %r1 = Ci%r1u
+    let %r1f = Q%has1, %r1, %c0
+    w%s1, %i, %r1f
+    let %has2 = G%rank, %c2
+    let %p2 = !a%p0, %c8
+    let %q2 = Q%has2, %p2, %p0
+    let %r2u = Y25(%buf, %q2)
+    let %r2 = Ci%r2u
+    let %r2f = Q%has2, %r2, %c0
+    w%s2, %i, %r2f
+    let %has3 = G%rank, %c3
+    let %p3 = !a%p0, %c12
+    let %q3 = Q%has3, %p3, %p0
+    let %r3u = Y25(%buf, %q3)
+    let %r3 = Ci%r3u
+    let %r3f = Q%has3, %r3, %c0
+    w%s3, %i, %r3f
+    w%lens, %i, %dlen
+    # Zero-conversion: memcpy raw IEEE-754 f32 bytes directly into aligned buffer!
+    let %arr = Y0(%d_bytes)
+    let %src_p = z%buf, %p_data
+    Y13(%arr, %src_p, %d_bytes)
+    w%ptrs, %i, %arr
+    let %npos = !a%p_data, %d_bytes
+    let %ni = !a%i, %c1
+    J@loop(%ni, %npos)
+  blk @ok
+    Y8(%buf)
+    let %qt = kq1
+    R%qt
+
+fn ^skip_ws_cmt ipii
+  blk @entry %buf:p %pos:i %len:i
+    let %one = ki1
+    let %sp = ki32
+    let %nl = ki10
+    let %cr = ki13
+    let %tab = ki9
+    let %hash = ki35
+    J@loop(%pos)
+  blk @loop %i:i
+    let %lt = L%i, %len
+    T+%lt ? @chk() : @done()
+  blk @chk
+    let %b = g%buf, %i
+    let %e1 = E%b, %sp
+    let %e2 = E%b, %nl
+    let %e3 = E%b, %cr
+    let %e4 = E%b, %tab
+    let %o1 = O%e1, %e2
+    let %o2 = O%e3, %e4
+    let %ws = O%o1, %o2
+    T%ws ? @adv() : @chk_hash()
+  blk @adv
+    let %ni = !a%i, %one
+    J@loop(%ni)
+  blk @chk_hash
+    let %ih = E%b, %hash
+    T%ih ? @cmt() : @done()
+  blk @cmt
+    let %ci = !a%i, %one
+    J@cloop(%ci)
+  blk @cloop %j:i
+    let %jlt = L%j, %len
+    T+%jlt ? @cb() : @done()
+  blk @cb
+    let %cb = g%buf, %j
+    let %inl = E%cb, %nl
+    let %nj = !a%j, %one
+    T%inl ? @loop(%nj) : @cloop(%nj)
+  blk @done
+    R%i
+
+fn ^read_uint ipiip
+  blk @entry %buf:p %pos:i %len:i %out_v:p
+    let %z = ki0
+    let %one = ki1
+    let %d0 = ki48
+    let %d9 = ki57
+    let %ten = ki10
+    let %p0 = c^skip_ws_cmt(%buf, %pos, %len)
+    J@loop(%p0, %z)
+  blk @loop %i:i %acc:i
+    let %lt = L%i, %len
+    T+%lt ? @chk() : @done()
+  blk @chk
+    let %b = g%buf, %i
+    let %lo = L%b, %d0
+    let %hi = G%b, %d9
+    let %bad = O%lo, %hi
+    T%bad ? @done() : @step()
+  blk @step
+    let %dig = !s%b, %d0
+    let %m = !m%acc, %ten
+    let %na = !a%m, %dig
+    let %ni = !a%i, %one
+    J@loop(%ni, %na)
+  blk @done
+    w%out_v, %z, %acc
+    R%i
+
+fn ^load_pgm_f32 pppp
+  blk @entry %path:p %out_w:p %out_h:p
+    let %mode = ks"rb"
+    let %fp = Y1(%path, %mode)
+    let %np = kp0
+    let %bad = E%fp, %np
+    T-%bad ? @fail() : @read()
+  blk @fail
+    R%np
+  blk @read
+    let %cap = ki2097152
+    let %buf = Y0(%cap)
+    let %nread = Y2(%buf, %cap, %fp)
+    Y4(%fp)
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c8 = ki8
+    let %m0 = g%buf, %c0
+    let %m1 = g%buf, %c1
+    let %m2 = g%buf, %c2
+    let %m3 = g%buf, %c3
+    let %k137 = ki137
+    let %k80 = ki80
+    let %k78 = ki78
+    let %k71 = ki71
+    let %p0_ok = E%m0, %k137
+    let %p1_ok = E%m1, %k80
+    let %p2_ok = E%m2, %k78
+    let %p3_ok = E%m3, %k71
+    let %pa0 = A%p0_ok, %p1_ok
+    let %pa1 = A%p2_ok, %p3_ok
+    let %is_png = A%pa0, %pa1
+    T%is_png ? @do_png() : @do_pgm()
+  blk @do_png
+    let %png_out = c^decode_png_f32(%buf, %nread, %out_w, %out_h)
+    Y8(%buf)
+    R%png_out
+  blk @do_pgm
+    let %mp = Y11(%c8)
+    let %p1 = c^read_uint(%buf, %c2, %nread, %out_w)
+    let %p2 = c^read_uint(%buf, %p1, %nread, %out_h)
+    let %p3 = c^read_uint(%buf, %p2, %nread, %mp)
+    let %pix_off = !a%p3, %c1
+    let %w = li%out_w, %c0
+    let %h = li%out_h, %c0
+    let %n = !m%w, %h
+    let %nb = !m%n, %c4
+    let %out = Y0(%nb)
+    let %inv255 = ke0.0039215686
+    let %half = ke0.5
+    let %two = ke2.0
+    J@cvt(%c0)
+  blk @cvt %i:i
+    let %lt = L%i, %n
+    T+%lt ? @step() : @done()
+  blk @step
+    let %pi = !a%pix_off, %i
+    let %pv = g%buf, %pi
+    let %pe = Ce%pv
+    let %p01 = !m%pe, %inv255
+    let %pc = !s%p01, %half
+    let %ps = !m%pc, %two
+    w%out, %i, %ps
+    let %ni = !a%i, %c1
+    J@cvt(%ni)
+  blk @done
+    Y8(%buf)
+    Y8(%mp)
+    R%out
+
+fn ^collapse_stem_f32 vPP
+  blk @entry %sw:p %dst:p
+    let %z = ki0
+    let %one = ki1
+    let %c9 = ki9
+    let %c16 = ki16
+    let %c18 = ki18
+    let %c27 = ki27
+    J@outer(%z)
+  blk @outer %co:i
+    let %olt = L%co, %c16
+    T+%olt ? @obody() : @done()
+  blk @obody
+    let %cb = !m%co, %c27
+    let %db = !m%co, %c9
+    J@inner(%z)
+  blk @inner %k:i
+    let %klt = L%k, %c9
+    T+%klt ? @istep() : @onext()
+  blk @istep
+    let %i0 = !a%cb, %k
+    let %i1 = !a%i0, %c9
+    let %i2 = !a%i0, %c18
+    let %v0 = le%sw, %i0
+    let %v1 = le%sw, %i1
+    let %v2 = le%sw, %i2
+    let %s01 = !a%v0, %v1
+    let %sum = !a%s01, %v2
+    let %di = !a%db, %k
+    w%dst, %di, %sum
+    let %nk = !a%k, %one
+    J@inner(%nk)
+  blk @onext
+    let %nco = !a%co, %one
+    J@outer(%nco)
+  blk @done
+    R
+
+fn ^repack_dw_buf pPii
+  blk @entry %src:p %c:i %k_sz:i
+    let %z = ki0
+    let %one = ki1
+    let %c4 = ki4
+    let %n = !m%c, %k_sz
+    let %nb = !m%n, %c4
+    let %out = Y0(%nb)
+    J@outer(%z)
+  blk @outer %ch:i
+    let %olt = L%ch, %c
+    T+%olt ? @ob() : @done()
+  blk @ob
+    let %sb = !m%ch, %k_sz
+    J@inner(%z)
+  blk @inner %k:i
+    let %klt = L%k, %k_sz
+    T+%klt ? @istep() : @onext()
+  blk @istep
+    let %si = !a%sb, %k
+    let %v = le%src, %si
+    let %kc = !m%k, %c
+    let %di = !a%kc, %ch
+    w%out, %di, %v
+    let %nk = !a%k, %one
+    J@inner(%nk)
+  blk @onext
+    let %nch = !a%ch, %one
+    J@outer(%nch)
+  blk @done
+    Y8(%src)
+    R%out
+
+fn ^repack_pw_buf pPii
+  blk @entry %src:p %co:i %ci:i
+    let %z = ki0
+    let %one = ki1
+    let %c4 = ki4
+    let %c16 = ki16
+    let %n = !m%co, %ci
+    let %nb = !m%n, %c4
+    let %out = Y0(%nb)
+    let %rem = r%co, %c16
+    let %is_p16 = E%rem, %z
+    let %pstride = !m%ci, %c16
+    J@outer(%z)
+  blk @outer %o:i
+    let %olt = L%o, %co
+    T+%olt ? @ob() : @done()
+  blk @ob
+    let %sb = !m%o, %ci
+    let %p = d%o, %c16
+    let %pr = r%o, %c16
+    let %pb0 = !m%p, %pstride
+    let %pb = !a%pb0, %pr
+    J@inner(%z)
+  blk @inner %i:i
+    let %ilt = L%i, %ci
+    T+%ilt ? @istep() : @onext()
+  blk @istep
+    let %si = !a%sb, %i
+    let %v = le%src, %si
+    let %ic = !m%i, %co
+    let %di_plain = !a%ic, %o
+    let %i16 = !m%i, %c16
+    let %di_p16 = !a%pb, %i16
+    let %di = Q%is_p16, %di_p16, %di_plain
+    w%out, %di, %v
+    let %ni = !a%i, %one
+    J@inner(%ni)
+  blk @onext
+    let %no = !a%o, %one
+    J@outer(%no)
+  blk @done
+    Y8(%src)
+    R%out
+
+fn ^repack_c1x3_buf pPii
+  blk @entry %src:p %co:i %ci:i
+    let %z = ki0
+    let %one = ki1
+    let %c3 = ki3
+    let %c4 = ki4
+    let %ktot = !m%ci, %c3
+    let %n = !m%ktot, %co
+    let %nb = !m%n, %c4
+    let %out = Y0(%nb)
+    J@outer(%z)
+  blk @outer %o:i
+    let %olt = L%o, %co
+    T+%olt ? @okw_init() : @done()
+  blk @okw_init
+    let %ok_b = !m%o, %ktot
+    J@okw(%z)
+  blk @okw %kw:i
+    let %kwlt = L%kw, %c3
+    T+%kwlt ? @oc_init() : @onext()
+  blk @oc_init
+    let %kw_ci = !m%kw, %ci
+    J@oc(%z)
+  blk @oc %c:i
+    let %clt = L%c, %ci
+    T+%clt ? @cstep() : @okw_next()
+  blk @cstep
+    let %c3i = !m%c, %c3
+    let %s0 = !a%ok_b, %c3i
+    let %si = !a%s0, %kw
+    let %v = le%src, %si
+    let %d0 = !a%kw_ci, %c
+    let %d1 = !m%d0, %co
+    let %di = !a%d1, %o
+    w%out, %di, %v
+    let %nc = !a%c, %one
+    J@oc(%nc)
+  blk @okw_next
+    let %nkw = !a%kw, %one
+    J@okw(%nkw)
+  blk @onext
+    let %no = !a%o, %one
+    J@outer(%no)
+  blk @done
+    Y8(%src)
+    R%out
+
+fn ^rdw_one vppppi
+  blk @entry %ptrs:p %s0:p %s2:p %s3:p %idx:i
+    let %src = lp%ptrs, %idx
+    let %c = li%s0, %idx
+    let %kh = li%s2, %idx
+    let %kw = li%s3, %idx
+    let %ksz = !m%kh, %kw
+    let %rep = c^repack_dw_buf(%src, %c, %ksz)
+    w%ptrs, %idx, %rep
+    R
+
+fn ^rpw_one vpppi
+  blk @entry %ptrs:p %s0:p %s1:p %idx:i
+    let %src = lp%ptrs, %idx
+    let %co = li%s0, %idx
+    let %ci = li%s1, %idx
+    let %rep = c^repack_pw_buf(%src, %co, %ci)
+    w%ptrs, %idx, %rep
+    R
+
+fn ^repack_lin_p16_buf pPii
+  blk @entry %src:p %kd:i %nd:i
+    let %z = ki0
+    let %one = ki1
+    let %c4 = ki4
+    let %c16 = ki16
+    let %rem = r%nd, %c16
+    let %is_p16 = E%rem, %z
+    T+%is_p16 ? @go() : @keep()
+  blk @keep
+    R%src
+  blk @go
+    let %n = !m%kd, %nd
+    let %nb = !m%n, %c4
+    let %out = Y0(%nb)
+    let %pstride = !m%kd, %c16
+    J@kl(%z)
+  blk @kl %k:i
+    let %klt = L%k, %kd
+    T+%klt ? @kb() : @done()
+  blk @kb
+    let %srow = !m%k, %nd
+    let %k16 = !m%k, %c16
+    J@cl(%z)
+  blk @cl %col:i
+    let %clt = L%col, %nd
+    T+%clt ? @cs() : @kn()
+  blk @cs
+    let %si = !a%srow, %col
+    let %v = le%src, %si
+    let %p = d%col, %c16
+    let %pr = r%col, %c16
+    let %d0 = !m%p, %pstride
+    let %d1 = !a%d0, %k16
+    let %di = !a%d1, %pr
+    w%out, %di, %v
+    let %nc = !a%col, %one
+    J@cl(%nc)
+  blk @kn
+    let %nk = !a%k, %one
+    J@kl(%nk)
+  blk @done
+    Y8(%src)
+    R%out
+
+fn ^rlin_one vpppi
+  blk @entry %ptrs:p %s0:p %s1:p %idx:i
+    let %src = lp%ptrs, %idx
+    let %kd = li%s0, %idx
+    let %nd = li%s1, %idx
+    let %rep = c^repack_lin_p16_buf(%src, %kd, %nd)
+    w%ptrs, %idx, %rep
+    R
+
+fn ^rc1x3_one vpppi
+  blk @entry %ptrs:p %s0:p %s1:p %idx:i
+    let %src = lp%ptrs, %idx
+    let %co = li%s0, %idx
+    let %ci = li%s1, %idx
+    let %rep = c^repack_c1x3_buf(%src, %co, %ci)
+    w%ptrs, %idx, %rep
+    R
+
+fn ^repack_all_f32 vppppp
+  blk @entry %ptrs:p %s0:p %s1:p %s2:p %s3:p
+    let %i2 = ki2
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i2)
+    let %i8 = ki8
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i8)
+    let %i14 = ki14
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i14)
+    let %i20 = ki20
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i20)
+    let %i26 = ki26
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i26)
+    let %i32 = ki32
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i32)
+    let %i38 = ki38
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i38)
+    let %i44 = ki44
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i44)
+    let %i50 = ki50
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i50)
+    let %i56 = ki56
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i56)
+    let %i62 = ki62
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i62)
+    let %i72 = ki72
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i72)
+    let %i82 = ki82
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i82)
+    let %i88 = ki88
+    x^rdw_one(%ptrs, %s0, %s2, %s3, %i88)
+    let %p5 = ki5
+    x^rpw_one(%ptrs, %s0, %s1, %p5)
+    let %p11 = ki11
+    x^rpw_one(%ptrs, %s0, %s1, %p11)
+    let %p17 = ki17
+    x^rpw_one(%ptrs, %s0, %s1, %p17)
+    let %p23 = ki23
+    x^rpw_one(%ptrs, %s0, %s1, %p23)
+    let %p29 = ki29
+    x^rpw_one(%ptrs, %s0, %s1, %p29)
+    let %p35 = ki35
+    x^rpw_one(%ptrs, %s0, %s1, %p35)
+    let %p41 = ki41
+    x^rpw_one(%ptrs, %s0, %s1, %p41)
+    let %p47 = ki47
+    x^rpw_one(%ptrs, %s0, %s1, %p47)
+    let %p53 = ki53
+    x^rpw_one(%ptrs, %s0, %s1, %p53)
+    let %p59 = ki59
+    x^rpw_one(%ptrs, %s0, %s1, %p59)
+    let %p69 = ki69
+    x^rpw_one(%ptrs, %s0, %s1, %p69)
+    let %p79 = ki79
+    x^rpw_one(%ptrs, %s0, %s1, %p79)
+    let %p85 = ki85
+    x^rpw_one(%ptrs, %s0, %s1, %p85)
+    let %p91 = ki91
+    x^rpw_one(%ptrs, %s0, %s1, %p91)
+    let %p65 = ki65
+    x^rpw_one(%ptrs, %s0, %s1, %p65)
+    let %p67 = ki67
+    x^rpw_one(%ptrs, %s0, %s1, %p67)
+    let %p75 = ki75
+    x^rpw_one(%ptrs, %s0, %s1, %p75)
+    let %p77 = ki77
+    x^rpw_one(%ptrs, %s0, %s1, %p77)
+    let %p96 = ki96
+    x^rpw_one(%ptrs, %s0, %s1, %p96)
+    let %p124 = ki124
+    x^rpw_one(%ptrs, %s0, %s1, %p124)
+    let %p128 = ki128
+    x^rpw_one(%ptrs, %s0, %s1, %p128)
+    let %c94 = ki94
+    x^rc1x3_one(%ptrs, %s0, %s1, %c94)
+    let %c126 = ki126
+    x^rc1x3_one(%ptrs, %s0, %s1, %c126)
+    let %l100 = ki100
+    x^rlin_one(%ptrs, %s0, %s1, %l100)
+    let %l102 = ki102
+    x^rlin_one(%ptrs, %s0, %s1, %l102)
+    let %l106 = ki106
+    x^rlin_one(%ptrs, %s0, %s1, %l106)
+    let %l108 = ki108
+    x^rlin_one(%ptrs, %s0, %s1, %l108)
+    let %l112 = ki112
+    x^rlin_one(%ptrs, %s0, %s1, %l112)
+    let %l114 = ki114
+    x^rlin_one(%ptrs, %s0, %s1, %l114)
+    let %l118 = ki118
+    x^rlin_one(%ptrs, %s0, %s1, %l118)
+    let %l120 = ki120
+    x^rlin_one(%ptrs, %s0, %s1, %l120)
+    R
+
+fn ^apply_act_e eeiee
+  blk @entry %x:e %mode:i %ls:e %lt:e
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %m1 = E%mode, %one
+    T%m1 ? @do_hs() : @c2()
+  blk @do_hs
+    let %hs = c^hard_swish_e(%x)
+    let %p = !m%hs, %ls
+    let %r1 = !a%p, %lt
+    R%r1
+  blk @c2
+    let %m2 = E%mode, %two
+    T%m2 ? @do_sw() : @c3()
+  blk @do_sw
+    let %sw = c^swish_e(%x)
+    R%sw
+  blk @c3
+    let %m3 = E%mode, %three
+    T%m3 ? @do_rl() : @none()
+  blk @do_rl
+    let %ez = ke0.0
+    let %neg = L%x, %ez
+    let %rl = Q%neg, %ez, %x
+    R%rl
+  blk @none
+    R%x
+
+fn ^store_vec8_act vPiViee
+  blk @entry %out:p %off:i %v:V %act:i %ls:e %lt:e
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c6 = ki6
+    let %c7 = ki7
+    let %v0 = Y61(%v, %z)
+    let %v1 = Y61(%v, %one)
+    let %v2 = Y61(%v, %two)
+    let %v3 = Y61(%v, %three)
+    let %v4 = Y61(%v, %c4)
+    let %v5 = Y61(%v, %c5)
+    let %v6 = Y61(%v, %c6)
+    let %v7 = Y61(%v, %c7)
+    let %o0 = c^apply_act_e(%v0, %act, %ls, %lt)
+    let %o1 = c^apply_act_e(%v1, %act, %ls, %lt)
+    let %o2 = c^apply_act_e(%v2, %act, %ls, %lt)
+    let %o3 = c^apply_act_e(%v3, %act, %ls, %lt)
+    let %o4 = c^apply_act_e(%v4, %act, %ls, %lt)
+    let %o5 = c^apply_act_e(%v5, %act, %ls, %lt)
+    let %o6 = c^apply_act_e(%v6, %act, %ls, %lt)
+    let %o7 = c^apply_act_e(%v7, %act, %ls, %lt)
+    let %p1 = !a%off, %one
+    let %p2 = !a%off, %two
+    let %p3 = !a%off, %three
+    let %p4 = !a%off, %c4
+    let %p5 = !a%off, %c5
+    let %p6 = !a%off, %c6
+    let %p7 = !a%off, %c7
+    w%out, %off, %o0
+    w%out, %p1, %o1
+    w%out, %p2, %o2
+    w%out, %p3, %o3
+    w%out, %p4, %o4
+    w%out, %p5, %o5
+    w%out, %p6, %o6
+    w%out, %p7, %o7
+    R
+
+# 6-row x 16-col AVX2 v8f32 FMA micro-kernel (96 FLOPs/k in 12 YMM accumulators!)
+# Uses sequential [N/16, K, 16] panel-packed B when n % 16 == 0 (zero cache-line striding!).
+fn ^gemm_bias_act_f32 pPPPiiiiee
+  blk @entry %a:p %b:p %bias:p %m:i %k_dim:i %n:i %act:i %ls:e %lt:e
+    let %z = ki0
+    let %one = ki1
+    let %four = ki4
+    let %six = ki6
+    let %c8 = ki8
+    let %c16 = ki16
+    let %c32 = ki32
+    let %c64 = ki64
+    let %mn = !m%m, %n
+    let %nb = !m%mn, %four
+    let %out = Y0(%nb)
+    let %bstride = !m%n, %four
+    let %nrem = r%n, %c16
+    let %is_p16 = E%nrem, %z
+    let %pstride_e = !m%k_dim, %c16
+    let %pstride_b = !m%pstride_e, %four
+    J@row6(%z)
+  blk @row6 %r:i
+    let %r6 = !a%r, %six
+    let %le_r6 = L%r6, %m
+    let %eq_r6 = E%r6, %m
+    let %ok_r6 = O%le_r6, %eq_r6
+    let %ok_fast = A%ok_r6, %is_p16
+    T+%ok_fast ? @row6_init() : @row1(%r)
+  blk @row6_init
+    let %a0 = !m%r, %k_dim
+    let %a1 = !a%a0, %k_dim
+    let %a2 = !a%a1, %k_dim
+    let %a3 = !a%a2, %k_dim
+    let %a4 = !a%a3, %k_dim
+    let %a5 = !a%a4, %k_dim
+    let %c0r = !m%r, %n
+    let %c1r = !a%c0r, %n
+    let %c2r = !a%c1r, %n
+    let %c3r = !a%c2r, %n
+    let %c4r = !a%c3r, %n
+    let %c5r = !a%c4r, %n
+    J@c6_16(%z)
+  blk @c6_16 %col:i
+    let %clt = L%col, %n
+    T+%clt ? @d616_init() : @row6_next()
+  blk @d616_init
+    let %bo0 = !m%col, %four
+    let %bo1 = !a%bo0, %c32
+    let %bv0 = Y58(%bias, %bo0)
+    let %bv1 = Y58(%bias, %bo1)
+    let %pidx = d%col, %c16
+    let %bp_base = !m%pidx, %pstride_b
+    J@d616(%z, %bp_base, %bv0, %bv1, %bv0, %bv1, %bv0, %bv1, %bv0, %bv1, %bv0, %bv1, %bv0, %bv1)
+  blk @d616 %kk:i %b_off0:i %u00:V %u01:V %u10:V %u11:V %u20:V %u21:V %u30:V %u31:V %u40:V %u41:V %u50:V %u51:V
+    let %klt = L%kk, %k_dim
+    T+%klt ? @d616_step() : @d616_done()
+  blk @d616_step
+    let %b_off1 = !a%b_off0, %c32
+    let %vb0 = Y58(%b, %b_off0)
+    let %vb1 = Y58(%b, %b_off1)
+    let %ai0 = !a%a0, %kk
+    let %av0 = le%a, %ai0
+    let %va0 = Y57(%av0)
+    let %n00 = Y60(%va0, %vb0, %u00)
+    let %n01 = Y60(%va0, %vb1, %u01)
+    let %ai1 = !a%a1, %kk
+    let %av1 = le%a, %ai1
+    let %va1 = Y57(%av1)
+    let %n10 = Y60(%va1, %vb0, %u10)
+    let %n11 = Y60(%va1, %vb1, %u11)
+    let %ai2 = !a%a2, %kk
+    let %av2 = le%a, %ai2
+    let %va2 = Y57(%av2)
+    let %n20 = Y60(%va2, %vb0, %u20)
+    let %n21 = Y60(%va2, %vb1, %u21)
+    let %ai3 = !a%a3, %kk
+    let %av3 = le%a, %ai3
+    let %va3 = Y57(%av3)
+    let %n30 = Y60(%va3, %vb0, %u30)
+    let %n31 = Y60(%va3, %vb1, %u31)
+    let %ai4 = !a%a4, %kk
+    let %av4 = le%a, %ai4
+    let %va4 = Y57(%av4)
+    let %n40 = Y60(%va4, %vb0, %u40)
+    let %n41 = Y60(%va4, %vb1, %u41)
+    let %ai5 = !a%a5, %kk
+    let %av5 = le%a, %ai5
+    let %va5 = Y57(%av5)
+    let %n50 = Y60(%va5, %vb0, %u50)
+    let %n51 = Y60(%va5, %vb1, %u51)
+    let %nb_off = !a%b_off0, %c64
+    let %nkk = !a%kk, %one
+    J@d616(%nkk, %nb_off, %n00, %n01, %n10, %n11, %n20, %n21, %n30, %n31, %n40, %n41, %n50, %n51)
+  blk @d616_done
+    let %is_n = E%act, %z
+    T%is_n ? @s616_raw() : @s616_act()
+  blk @s616_raw
+    let %d00 = !a%c0r, %col
+    let %d0b = !m%d00, %four
+    let %d0b1 = !a%d0b, %c32
+    let %d1b = !a%d0b, %bstride
+    let %d1b1 = !a%d1b, %c32
+    let %d2b = !a%d1b, %bstride
+    let %d2b1 = !a%d2b, %c32
+    let %d3b = !a%d2b, %bstride
+    let %d3b1 = !a%d3b, %c32
+    let %d4b = !a%d3b, %bstride
+    let %d4b1 = !a%d4b, %c32
+    let %d5b = !a%d4b, %bstride
+    let %d5b1 = !a%d5b, %c32
+    Y59(%out, %d0b, %u00)
+    Y59(%out, %d0b1, %u01)
+    Y59(%out, %d1b, %u10)
+    Y59(%out, %d1b1, %u11)
+    Y59(%out, %d2b, %u20)
+    Y59(%out, %d2b1, %u21)
+    Y59(%out, %d3b, %u30)
+    Y59(%out, %d3b1, %u31)
+    Y59(%out, %d4b, %u40)
+    Y59(%out, %d4b1, %u41)
+    Y59(%out, %d5b, %u50)
+    Y59(%out, %d5b1, %u51)
+    let %nc16a = !a%col, %c16
+    J@c6_16(%nc16a)
+  blk @s616_act
+    let %r0c = !a%c0r, %col
+    let %r1c = !a%c1r, %col
+    let %r2c = !a%c2r, %col
+    let %r3c = !a%c3r, %col
+    let %r4c = !a%c4r, %col
+    let %r5c = !a%c5r, %col
+    x^store_vec8_act(%out, %r0c, %u00, %act, %ls, %lt)
+    let %r0c8 = !a%r0c, %c8
+    x^store_vec8_act(%out, %r0c8, %u01, %act, %ls, %lt)
+    x^store_vec8_act(%out, %r1c, %u10, %act, %ls, %lt)
+    let %r1c8 = !a%r1c, %c8
+    x^store_vec8_act(%out, %r1c8, %u11, %act, %ls, %lt)
+    x^store_vec8_act(%out, %r2c, %u20, %act, %ls, %lt)
+    let %r2c8 = !a%r2c, %c8
+    x^store_vec8_act(%out, %r2c8, %u21, %act, %ls, %lt)
+    x^store_vec8_act(%out, %r3c, %u30, %act, %ls, %lt)
+    let %r3c8 = !a%r3c, %c8
+    x^store_vec8_act(%out, %r3c8, %u31, %act, %ls, %lt)
+    x^store_vec8_act(%out, %r4c, %u40, %act, %ls, %lt)
+    let %r4c8 = !a%r4c, %c8
+    x^store_vec8_act(%out, %r4c8, %u41, %act, %ls, %lt)
+    x^store_vec8_act(%out, %r5c, %u50, %act, %ls, %lt)
+    let %r5c8 = !a%r5c, %c8
+    x^store_vec8_act(%out, %r5c8, %u51, %act, %ls, %lt)
+    let %nc16b = !a%col, %c16
+    J@c6_16(%nc16b)
+  blk @row6_next
+    let %nr6 = !a%r, %six
+    J@row6(%nr6)
+  blk @row1 %rr:i
+    let %rlt = L%rr, %m
+    T+%rlt ? @col_init() : @done()
+  blk @col_init
+    let %ak = !m%rr, %k_dim
+    let %cn = !m%rr, %n
+    T+%is_p16 ? @c1p_16(%z) : @col8(%z)
+  blk @c1p_16 %pc1:i
+    let %pclt = L%pc1, %n
+    T+%pclt ? @d1p_init() : @row_next()
+  blk @d1p_init
+    let %pbo0 = !m%pc1, %four
+    let %pbo1 = !a%pbo0, %c32
+    let %pbv0 = Y58(%bias, %pbo0)
+    let %pbv1 = Y58(%bias, %pbo1)
+    let %pidx1 = d%pc1, %c16
+    let %bp1 = !m%pidx1, %pstride_b
+    J@d1p(%z, %bp1, %pbv0, %pbv1)
+  blk @d1p %pk1:i %pbp1:i %pv0:V %pv1:V
+    let %pklt = L%pk1, %k_dim
+    T+%pklt ? @d1p_step() : @d1p_done()
+  blk @d1p_step
+    let %pbo1_s = !a%pbp1, %c32
+    let %pvb0 = Y58(%b, %pbp1)
+    let %pvb1 = Y58(%b, %pbo1_s)
+    let %pai = !a%ak, %pk1
+    let %pav = le%a, %pai
+    let %pva = Y57(%pav)
+    let %npv0 = Y60(%pva, %pvb0, %pv0)
+    let %npv1 = Y60(%pva, %pvb1, %pv1)
+    let %nbp1 = !a%pbp1, %c64
+    let %npk = !a%pk1, %one
+    J@d1p(%npk, %nbp1, %npv0, %npv1)
+  blk @d1p_done
+    let %pd0 = !a%cn, %pc1
+    let %pd8 = !a%pd0, %c8
+    x^store_vec8_act(%out, %pd0, %pv0, %act, %ls, %lt)
+    x^store_vec8_act(%out, %pd8, %pv1, %act, %ls, %lt)
+    let %npc1 = !a%pc1, %c16
+    J@c1p_16(%npc1)
+  blk @col8 %col1:i
+    let %c8n = !a%col1, %c8
+    let %le = L%c8n, %n
+    let %eq = E%c8n, %n
+    let %ok81 = O%le, %eq
+    T+%ok81 ? @dot8_init() : @col1(%col1)
+  blk @dot8_init
+    let %boff = !m%col1, %four
+    let %vacc0 = Y58(%bias, %boff)
+    J@dot8(%z, %vacc0)
+  blk @dot8 %kk1:i %vacc:V
+    let %klt = L%kk1, %k_dim
+    T+%klt ? @dot8_step() : @dot8_done()
+  blk @dot8_step
+    let %ai = !a%ak, %kk1
+    let %av = le%a, %ai
+    let %va = Y57(%av)
+    let %kn1 = !m%kk1, %n
+    let %bi = !a%kn1, %col1
+    let %b_off = !m%bi, %four
+    let %vb = Y58(%b, %b_off)
+    let %nv = Y60(%va, %vb, %vacc)
+    let %nkk = !a%kk1, %one
+    J@dot8(%nkk, %nv)
+  blk @dot8_done
+    let %co1 = !a%cn, %col1
+    x^store_vec8_act(%out, %co1, %vacc, %act, %ls, %lt)
+    let %ncol = !a%col1, %c8
+    J@col8(%ncol)
+  blk @col1 %tc:i
+    let %tlt = L%tc, %n
+    T+%tlt ? @dot1_init() : @row_next()
+  blk @dot1_init
+    let %b0 = le%bias, %tc
+    J@dot1(%z, %b0)
+  blk @dot1 %tk:i %acc:e
+    let %tklt = L%tk, %k_dim
+    T+%tklt ? @dot1_step() : @dot1_done()
+  blk @dot1_step
+    let %tai = !a%ak, %tk
+    let %tav = le%a, %tai
+    let %tkn = !m%tk, %n
+    let %tbi = !a%tkn, %tc
+    let %tbv = le%b, %tbi
+    let %pm = !m%tav, %tbv
+    let %nacc = !a%pm, %acc
+    let %ntk = !a%tk, %one
+    J@dot1(%ntk, %nacc)
+  blk @dot1_done
+    let %to = c^apply_act_e(%acc, %act, %ls, %lt)
+    let %tci = !a%cn, %tc
+    w%out, %tci, %to
+    let %ntc = !a%tc, %one
+    J@col1(%ntc)
+  blk @row_next
+    let %nr = !a%rr, %one
+    J@row1(%nr)
+  blk @done
+    R%out
+
+fn ^stem_conv_f32 pPiiPP
+  blk @entry %gray:p %h:i %w:i %wg:p %bias:p
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %c4 = ki4
+    let %c9 = ki9
+    let %c16 = ki16
+    let %ho = d%h, %two
+    let %wo = d%w, %two
+    let %hw = !m%ho, %wo
+    let %n = !m%hw, %c16
+    let %nb = !m%n, %c4
+    let %out = Y0(%nb)
+    J@oy_l(%z)
+  blk @oy_l %oy:i
+    let %ylt = L%oy, %ho
+    T+%ylt ? @ox_init() : @done()
+  blk @ox_init
+    let %iy0 = !m%oy, %two
+    J@ox_l(%z)
+  blk @ox_l %ox:i
+    let %xlt = L%ox, %wo
+    T+%xlt ? @co_init() : @oy_n()
+  blk @co_init
+    let %ix0 = !m%ox, %two
+    let %o0 = !m%oy, %wo
+    let %o1 = !a%o0, %ox
+    let %db = !m%o1, %c16
+    J@co_l(%z)
+  blk @co_l %co:i
+    let %clt = L%co, %c16
+    T+%clt ? @k_init() : @ox_n()
+  blk @k_init
+    let %bv = le%bias, %co
+    let %kb = !m%co, %c9
+    J@kh_l(%z, %bv)
+  blk @kh_l %kh:i %acc:e
+    let %khlt = L%kh, %three
+    T+%khlt ? @kh_b() : @co_save()
+  blk @kh_b
+    let %iy_t = !a%iy0, %kh
+    let %iy = !s%iy_t, %one
+    let %lo = L%iy, %z
+    let %ge = G%iy, %h
+    let %eq = E%iy, %h
+    let %hoob = O%ge, %eq
+    let %oob = O%lo, %hoob
+    T-%oob ? @kh_n(%acc) : @kw_init()
+  blk @kw_init
+    let %row = !m%iy, %w
+    let %kh3 = !m%kh, %three
+    J@kw_l(%z, %acc)
+  blk @kw_l %kw:i %kacc:e
+    let %kwlt = L%kw, %three
+    T+%kwlt ? @kw_b() : @kh_n(%kacc)
+  blk @kw_b
+    let %ix_t = !a%ix0, %kw
+    let %ix = !s%ix_t, %one
+    let %xlo = L%ix, %z
+    let %xge = G%ix, %w
+    let %xeq = E%ix, %w
+    let %woob = O%xge, %xeq
+    let %xoob = O%xlo, %woob
+    T-%xoob ? @kw_n(%kacc) : @mac()
+  blk @mac
+    let %gi = !a%row, %ix
+    let %gv = le%gray, %gi
+    let %ki0 = !a%kb, %kh3
+    let %ki1 = !a%ki0, %kw
+    let %wv = le%wg, %ki1
+    let %pr = !m%gv, %wv
+    let %nkacc = !a%pr, %kacc
+    J@kw_n(%nkacc)
+  blk @kw_n %na:e
+    let %nkw = !a%kw, %one
+    J@kw_l(%nkw, %na)
+  blk @kh_n %nha:e
+    let %nkh = !a%kh, %one
+    J@kh_l(%nkh, %nha)
+  blk @co_save
+    let %di = !a%db, %co
+    w%out, %di, %acc
+    let %nco = !a%co, %one
+    J@co_l(%nco)
+  blk @ox_n
+    let %nox = !a%ox, %one
+    J@ox_l(%nox)
+  blk @oy_n
+    let %noy = !a%oy, %one
+    J@oy_l(%noy)
+  blk @done
+    R%out
+
+fn ^dw_conv_lab_f32 pPiiiPPeeiiipp
+  blk @entry %inp:p %h:i %w:i %c:i %wt:p %bias:p %ls:e %lt:e %k:i %sh:i %sw:i %out_h:p %out_w:p
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %c4 = ki4
+    let %pad = d%k, %two
+    let %p2 = !m%pad, %two
+    let %ht = !a%h, %p2
+    let %hd = !s%ht, %k
+    let %hq = d%hd, %sh
+    let %ho = !a%hq, %one
+    let %wt2 = !a%w, %p2
+    let %wd = !s%wt2, %k
+    let %wq = d%wd, %sw
+    let %wo = !a%wq, %one
+    w%out_h, %z, %ho
+    w%out_w, %z, %wo
+    let %hw = !m%ho, %wo
+    let %n = !m%hw, %c
+    let %nb = !m%n, %c4
+    let %out = Y0(%nb)
+    J@oy_l(%z)
+  blk @oy_l %oy:i
+    let %ylt = L%oy, %ho
+    T+%ylt ? @ox_init() : @done()
+  blk @ox_init
+    let %oys = !m%oy, %sh
+    let %iy0 = !s%oys, %pad
+    J@ox_l(%z)
+  blk @ox_l %ox:i
+    let %xlt = L%ox, %wo
+    T+%xlt ? @ch_init() : @oy_n()
+  blk @ch_init
+    let %oxs = !m%ox, %sw
+    let %ix0 = !s%oxs, %pad
+    let %o0 = !m%oy, %wo
+    let %o1 = !a%o0, %ox
+    let %db = !m%o1, %c
+    J@ch_l(%z)
+  blk @ch_l %ch:i
+    let %c8d = ki8
+    let %ch8 = !a%ch, %c8d
+    let %le8d = L%ch8, %c
+    let %eq8d = E%ch8, %c
+    let %ok8d = O%le8d, %eq8d
+    T+%ok8d ? @vkh_init() : @ox_n()
+  blk @vkh_init
+    let %bbo = !m%ch, %c4
+    let %vb0 = Y58(%bias, %bbo)
+    J@vkh_l(%z, %vb0)
+  blk @vkh_l %vkh:i %vacc:V
+    let %vkhlt = L%vkh, %k
+    T+%vkhlt ? @vkh_b() : @vch_save()
+  blk @vkh_b
+    let %viy = !a%iy0, %vkh
+    let %vlo = L%viy, %z
+    let %vge = G%viy, %h
+    let %veq = E%viy, %h
+    let %vhoob = O%vge, %veq
+    let %voob = O%vlo, %vhoob
+    T-%voob ? @vkh_n(%vacc) : @vkw_init()
+  blk @vkw_init
+    let %vrow = !m%viy, %w
+    let %vkhk = !m%vkh, %k
+    J@vkw_l(%z, %vacc)
+  blk @vkw_l %vkw:i %vkacc:V
+    let %vkwlt = L%vkw, %k
+    T+%vkwlt ? @vkw_b() : @vkh_n(%vkacc)
+  blk @vkw_b
+    let %vix = !a%ix0, %vkw
+    let %vxlo = L%vix, %z
+    let %vxge = G%vix, %w
+    let %vxeq = E%vix, %w
+    let %vwoob = O%vxge, %vxeq
+    let %vxoob = O%vxlo, %vwoob
+    T-%vxoob ? @vkw_n(%vkacc) : @vmac()
+  blk @vmac
+    let %vs0 = !a%vrow, %vix
+    let %vs1 = !m%vs0, %c
+    let %vsi = !a%vs1, %ch
+    let %vsb = !m%vsi, %c4
+    let %viv = Y58(%inp, %vsb)
+    let %vw0 = !a%vkhk, %vkw
+    let %vw1 = !m%vw0, %c
+    let %vwi = !a%vw1, %ch
+    let %vwb = !m%vwi, %c4
+    let %vwv = Y58(%wt, %vwb)
+    let %nvkacc = Y60(%viv, %vwv, %vkacc)
+    J@vkw_n(%nvkacc)
+  blk @vkw_n %vna:V
+    let %nvkw = !a%vkw, %one
+    J@vkw_l(%nvkw, %vna)
+  blk @vkh_n %vnha:V
+    let %nvkh = !a%vkh, %one
+    J@vkh_l(%nvkh, %vnha)
+  blk @vch_save
+    let %vdi = !a%db, %ch
+    x^store_vec8_act(%out, %vdi, %vacc, %one, %ls, %lt)
+    J@ch_l(%ch8)
+  blk @ox_n
+    let %nox = !a%ox, %one
+    J@ox_l(%nox)
+  blk @oy_n
+    let %noy = !a%oy, %one
+    J@oy_l(%noy)
+  blk @done
+    R%out
+
+fn ^se_block_f32 vPiiiPPiPP
+  blk @entry %x:p %h:i %w:i %c:i %w1:p %b1:p %cmid:i %w2:p %b2:p
+    let %z = ki0
+    let %one = ki1
+    let %c3 = ki3
+    let %c4 = ki4
+    let %e0 = ke0.0
+    let %e1 = ke1.0
+    let %n = !m%h, %w
+    let %cb = !m%c, %c4
+    let %avg = Y11(%cb)
+    J@sum_i(%z)
+  blk @sum_i %i:i
+    let %ilt = L%i, %n
+    T+%ilt ? @sc_init() : @scale_init()
+  blk @sc_init
+    let %base = !m%i, %c
+    J@sum_c(%z)
+  blk @sum_c %ch:i
+    let %clt = L%ch, %c
+    T+%clt ? @sc_step() : @si_next()
+  blk @sc_step
+    let %xi = !a%base, %ch
+    let %xv = le%x, %xi
+    let %av = le%avg, %ch
+    let %na = !a%av, %xv
+    w%avg, %ch, %na
+    let %nch = !a%ch, %one
+    J@sum_c(%nch)
+  blk @si_next
+    let %ni = !a%i, %one
+    J@sum_i(%ni)
+  blk @scale_init
+    let %ne = Ce%n
+    let %invn = !d%e1, %ne
+    J@div_l(%z)
+  blk @div_l %dc:i
+    let %dlt = L%dc, %c
+    T+%dlt ? @div_s() : @fc()
+  blk @div_s
+    let %dv = le%avg, %dc
+    let %nv = !m%dv, %invn
+    w%avg, %dc, %nv
+    let %ndc = !a%dc, %one
+    J@div_l(%ndc)
+  blk @fc
+    let %mid = c^gemm_bias_act_f32(%avg, %w1, %b1, %one, %c, %cmid, %c3, %e1, %e0)
+    let %gate = c^gemm_bias_act_f32(%mid, %w2, %b2, %one, %cmid, %c, %z, %e1, %e0)
+    J@sig_l(%z)
+  blk @sig_l %sc:i
+    let %slt = L%sc, %c
+    T+%slt ? @sig_s() : @mul_init()
+  blk @sig_s
+    let %gv = le%gate, %sc
+    let %sg = c^hard_sig_e(%gv)
+    w%gate, %sc, %sg
+    let %nsc = !a%sc, %one
+    J@sig_l(%nsc)
+  blk @mul_init
+    J@mi_l(%z)
+  blk @mi_l %mi:i
+    let %mlt = L%mi, %n
+    T+%mlt ? @mc_init() : @done()
+  blk @mc_init
+    let %mb = !m%mi, %c
+    J@mc_l(%z)
+  blk @mc_l %mc:i
+    let %mclt = L%mc, %c
+    T+%mclt ? @mc_s() : @mi_n()
+  blk @mc_s
+    let %xi2 = !a%mb, %mc
+    let %xv2 = le%x, %xi2
+    let %gv2 = le%gate, %mc
+    let %pr = !m%xv2, %gv2
+    w%x, %xi2, %pr
+    let %nmc = !a%mc, %one
+    J@mc_l(%nmc)
+  blk @mi_n
+    let %nmi = !a%mi, %one
+    J@mi_l(%nmi)
+  blk @done
+    Y8(%avg)
+    Y8(%mid)
+    Y8(%gate)
+    R
+
+fn ^conv1x3_swish_f32 pPiiPPi
+  blk @entry %inp:p %sl:i %cin:i %wrep:p %bias:p %cout:i
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %c4 = ki4
+    let %ktot = !m%cin, %three
+    let %cn = !m%sl, %ktot
+    let %cb = !m%cn, %c4
+    let %cols = Y11(%cb)
+    J@tl(%z)
+  blk @tl %t:i
+    let %tlt = L%t, %sl
+    T+%tlt ? @kw_init() : @run()
+  blk @kw_init
+    let %drow = !m%t, %ktot
+    J@kwl(%z)
+  blk @kwl %kw:i
+    let %kwlt = L%kw, %three
+    T+%kwlt ? @kwb() : @tnext()
+  blk @kwb
+    let %st = !a%t, %kw
+    let %si = !s%st, %one
+    let %lo = L%si, %z
+    let %ge = G%si, %sl
+    let %eq = E%si, %sl
+    let %hi = O%ge, %eq
+    let %oob = O%lo, %hi
+    T-%oob ? @kwn() : @cl_init()
+  blk @cl_init
+    let %srow = !m%si, %cin
+    let %kwc = !m%kw, %cin
+    let %doff = !a%drow, %kwc
+    J@cl(%z)
+  blk @cl %c:i
+    let %clt = L%c, %cin
+    T+%clt ? @cs() : @kwn()
+  blk @cs
+    let %sidx = !a%srow, %c
+    let %didx = !a%doff, %c
+    let %v = le%inp, %sidx
+    w%cols, %didx, %v
+    let %nc = !a%c, %one
+    J@cl(%nc)
+  blk @kwn
+    let %nkw = !a%kw, %one
+    J@kwl(%nkw)
+  blk @tnext
+    let %nt = !a%t, %one
+    J@tl(%nt)
+  blk @run
+    let %e1 = ke1.0
+    let %e0 = ke0.0
+    let %out = c^gemm_bias_act_f32(%cols, %wrep, %bias, %sl, %ktot, %cout, %two, %e1, %e0)
+    Y8(%cols)
+    R%out
+
+fn ^layer_norm_f32 pPiiPPf
+  blk @entry %inp:p %sl:i %dim:i %sc:p %bias:p %eps:f
+    let %z = ki0
+    let %one = ki1
+    let %c4 = ki4
+    let %f0 = kf0.0
+    let %f1 = kf1.0
+    let %df = Cf%dim
+    let %invd = !d%f1, %df
+    let %n = !m%sl, %dim
+    let %nb = !m%n, %c4
+    let %out = Y0(%nb)
+    J@tl(%z)
+  blk @tl %t:i
+    let %tlt = L%t, %sl
+    T+%tlt ? @m_init() : @done()
+  blk @m_init
+    let %base = !m%t, %dim
+    J@ml(%z, %f0)
+  blk @ml %d:i %sum:f
+    let %dlt = L%d, %dim
+    T+%dlt ? @ms() : @v_init()
+  blk @ms
+    let %i1 = !a%base, %d
+    let %ve = le%inp, %i1
+    let %v = Cf%ve
+    let %ns = !a%sum, %v
+    let %nd = !a%d, %one
+    J@ml(%nd, %ns)
+  blk @v_init
+    let %mean = !m%sum, %invd
+    J@vl(%z, %f0)
+  blk @vl %vd:i %vs:f
+    let %vlt = L%vd, %dim
+    T+%vlt ? @vst() : @n_init()
+  blk @vst
+    let %vi = !a%base, %vd
+    let %vve = le%inp, %vi
+    let %vv = Cf%vve
+    let %dfv = !s%vv, %mean
+    let %sq = !m%dfv, %dfv
+    let %nvs = !a%vs, %sq
+    let %nvd = !a%vd, %one
+    J@vl(%nvd, %nvs)
+  blk @n_init
+    let %var = !m%vs, %invd
+    let %ve2 = !a%var, %eps
+    let %std = Y22(%ve2)
+    let %invs = !d%f1, %std
+    J@nl(%z)
+  blk @nl %nd2:i
+    let %nlt = L%nd2, %dim
+    T+%nlt ? @nst() : @tn()
+  blk @nst
+    let %ni = !a%base, %nd2
+    let %nve = le%inp, %ni
+    let %nv = Cf%nve
+    let %d1 = !s%nv, %mean
+    let %xn = !m%d1, %invs
+    let %sve = le%sc, %nd2
+    let %sv = Cf%sve
+    let %bve = le%bias, %nd2
+    let %bv = Cf%bve
+    let %pr = !m%xn, %sv
+    let %res = !a%pr, %bv
+    let %rese = Ce%res
+    w%out, %ni, %rese
+    let %nnd = !a%nd2, %one
+    J@nl(%nnd)
+  blk @tn
+    let %nt = !a%t, %one
+    J@tl(%nt)
+  blk @done
+    R%out
+
+fn ^svtr_block_f32 pPipi
+  blk @entry %seq:p %sl:i %ptrs:p %bidx:i
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c6 = ki6
+    let %c7 = ki7
+    let %c8 = ki8
+    let %c9 = ki9
+    let %c10 = ki10
+    let %c11 = ki11
+    let %c15 = ki15
+    let %c120 = ki120
+    let %c240 = ki240
+    let %c360 = ki360
+    let %e0 = ke0.0
+    let %e1 = ke1.0
+    let %f0 = kf0.0
+    let %f1 = kf1.0
+    let %c100k = ki100000
+    let %f100k = Cf%c100k
+    let %eps = !d%f1, %f100k
+    let %ascale = kf0.25819889
+    let %i0 = !a%bidx, %z
+    let %i1 = !a%bidx, %one
+    let %i2 = !a%bidx, %two
+    let %i3 = !a%bidx, %c3
+    let %i4 = !a%bidx, %c4
+    let %i5 = !a%bidx, %c5
+    let %i6 = !a%bidx, %c6
+    let %i7 = !a%bidx, %c7
+    let %i8 = !a%bidx, %c8
+    let %i9 = !a%bidx, %c9
+    let %i10 = !a%bidx, %c10
+    let %i11 = !a%bidx, %c11
+    let %p0 = lp%ptrs, %i0
+    let %p1 = lp%ptrs, %i1
+    let %p2 = lp%ptrs, %i2
+    let %p3 = lp%ptrs, %i3
+    let %p4 = lp%ptrs, %i4
+    let %p5 = lp%ptrs, %i5
+    let %p6 = lp%ptrs, %i6
+    let %p7 = lp%ptrs, %i7
+    let %p8 = lp%ptrs, %i8
+    let %p9 = lp%ptrs, %i9
+    let %p10 = lp%ptrs, %i10
+    let %p11 = lp%ptrs, %i11
+    let %h1 = c^layer_norm_f32(%seq, %sl, %c120, %p0, %p1, %eps)
+    let %qkv = c^gemm_bias_act_f32(%h1, %p2, %p3, %sl, %c120, %c360, %z, %e1, %e0)
+    Y8(%h1)
+    let %n120 = !m%sl, %c120
+    let %cb = !m%n120, %c4
+    let %ctx = Y11(%cb)
+    let %sb = !m%sl, %c8
+    let %scores = Y11(%sb)
+    J@hdl(%z)
+  blk @hdl %hd:i
+    let %hlt = L%hd, %c8
+    T+%hlt ? @hd_init() : @proj()
+  blk @hd_init
+    let %qoff = !m%hd, %c15
+    let %koff = !a%qoff, %c120
+    let %voff = !a%qoff, %c240
+    J@qil(%z)
+  blk @qil %qi:i
+    let %qlt = L%qi, %sl
+    T+%qlt ? @qi_init() : @hd_n()
+  blk @qi_init
+    let %q0 = !m%qi, %c360
+    let %qr = !a%q0, %qoff
+    let %fn = kf-1000000.0
+    J@kil(%z, %fn)
+  blk @kil %ki:i %maxs:f
+    let %klt = L%ki, %sl
+    T+%klt ? @ki_init() : @exp_init()
+  blk @ki_init
+    let %k0 = !m%ki, %c360
+    let %kr = !a%k0, %koff
+    J@dl(%z, %f0)
+  blk @dl %d:i %dot:f
+    let %dlt = L%d, %c15
+    T+%dlt ? @ds() : @dd()
+  blk @ds
+    let %qi_d = !a%qr, %d
+    let %ki_d = !a%kr, %d
+    let %qve = le%qkv, %qi_d
+    let %kve = le%qkv, %ki_d
+    let %qv = Cf%qve
+    let %kv = Cf%kve
+    let %ndot = Y23(%qv, %kv, %dot)
+    let %nd = !a%d, %one
+    J@dl(%nd, %ndot)
+  blk @dd
+    let %sc = !m%dot, %ascale
+    w%scores, %ki, %sc
+    let %gt = G%sc, %maxs
+    let %nmax = Q%gt, %sc, %maxs
+    let %nki = !a%ki, %one
+    J@kil(%nki, %nmax)
+  blk @exp_init
+    J@el(%z, %f0)
+  blk @el %ei:i %sume:f
+    let %elt = L%ei, %sl
+    T+%elt ? @es() : @ctx_init()
+  blk @es
+    let %ev = lf%scores, %ei
+    let %ed = !s%ev, %maxs
+    let %ee = c^exp_f64(%ed)
+    w%scores, %ei, %ee
+    let %nsume = !a%sume, %ee
+    let %nei = !a%ei, %one
+    J@el(%nei, %nsume)
+  blk @ctx_init
+    let %inve = !d%f1, %sume
+    let %c0 = !m%qi, %c120
+    let %cr = !a%c0, %qoff
+    J@vl(%z)
+  blk @vl %vi:i
+    let %vlt = L%vi, %sl
+    T+%vlt ? @vi_init() : @qi_n()
+  blk @vi_init
+    let %pv0 = lf%scores, %vi
+    let %pv = !m%pv0, %inve
+    let %v0 = !m%vi, %c360
+    let %vr = !a%v0, %voff
+    J@vdl(%z)
+  blk @vdl %vd:i
+    let %vdlt = L%vd, %c15
+    T+%vdlt ? @vds() : @vi_n()
+  blk @vds
+    let %ci2 = !a%cr, %vd
+    let %vi2 = !a%vr, %vd
+    let %cve = le%ctx, %ci2
+    let %vve = le%qkv, %vi2
+    let %cv = Cf%cve
+    let %vv = Cf%vve
+    let %ncv = Y23(%pv, %vv, %cv)
+    let %ncve = Ce%ncv
+    w%ctx, %ci2, %ncve
+    let %nvd = !a%vd, %one
+    J@vdl(%nvd)
+  blk @vi_n
+    let %nvi = !a%vi, %one
+    J@vl(%nvi)
+  blk @qi_n
+    let %nqi = !a%qi, %one
+    J@qil(%nqi)
+  blk @hd_n
+    let %nhd = !a%hd, %one
+    J@hdl(%nhd)
+  blk @proj
+    Y8(%scores)
+    Y8(%qkv)
+    let %proj = c^gemm_bias_act_f32(%ctx, %p4, %p5, %sl, %c120, %c120, %z, %e1, %e0)
+    Y8(%ctx)
+    let %s1 = Y0(%cb)
+    J@res1(%z)
+  blk @res1 %ri:i
+    let %rlt = L%ri, %n120
+    T+%rlt ? @r1s() : @mlp()
+  blk @r1s
+    let %sv = le%seq, %ri
+    let %pv2 = le%proj, %ri
+    let %sum1 = !a%sv, %pv2
+    w%s1, %ri, %sum1
+    let %nri = !a%ri, %one
+    J@res1(%nri)
+  blk @mlp
+    Y8(%proj)
+    let %h2 = c^layer_norm_f32(%s1, %sl, %c120, %p6, %p7, %eps)
+    let %fc1 = c^gemm_bias_act_f32(%h2, %p8, %p9, %sl, %c120, %c240, %two, %e1, %e0)
+    Y8(%h2)
+    let %fc2 = c^gemm_bias_act_f32(%fc1, %p10, %p11, %sl, %c240, %c120, %z, %e1, %e0)
+    Y8(%fc1)
+    J@res2(%z)
+  blk @res2 %r2i:i
+    let %r2lt = L%r2i, %n120
+    T+%r2lt ? @r2s() : @done()
+  blk @r2s
+    let %s1v = le%s1, %r2i
+    let %f2v = le%fc2, %r2i
+    let %sum2 = !a%s1v, %f2v
+    w%s1, %r2i, %sum2
+    let %nr2i = !a%r2i, %one
+    J@res2(%nr2i)
+  blk @done
+    Y8(%fc2)
+    R%s1
+
+fn ^ctc_decode_f32 iPiiP
+  blk @entry %logits:p %sl:i %ncls:i %out:p
+    let %z = ki0
+    let %one = ki1
+    let %c96 = ki96
+    let %c32 = ki32
+    let %alpha = ks"0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~!\"#$%&'()*+,-./ "
+    let %alen = ki95
+    J@tl(%z, %z, %z)
+  blk @tl %t:i %prev:i %olen:i
+    let %tlt = L%t, %sl
+    T+%tlt ? @row() : @done()
+  blk @row
+    let %base = !m%t, %ncls
+    let %b0 = le%logits, %base
+    J@cl(%one, %z, %b0)
+  blk @cl %c:i %bestc:i %bestv:e
+    let %clt = L%c, %ncls
+    T+%clt ? @cs() : @emit()
+  blk @cs
+    let %ci = !a%base, %c
+    let %cv = le%logits, %ci
+    let %gt = G%cv, %bestv
+    let %nbv = Q%gt, %cv, %bestv
+    let %nbc = Q%gt, %c, %bestc
+    let %nc = !a%c, %one
+    J@cl(%nc, %nbc, %nbv)
+  blk @emit
+    let %nz = N%bestc, %z
+    let %np = N%bestc, %prev
+    let %take = A%nz, %np
+    T%take ? @put() : @skip()
+  blk @put
+    let %is_sp = E%bestc, %c96
+    T%is_sp ? @put_sp() : @put_ch()
+  blk @put_sp
+    p%out, %olen, %c32
+    let %nol1 = !a%olen, %one
+    let %nt1 = !a%t, %one
+    J@tl(%nt1, %bestc, %nol1)
+  blk @put_ch
+    let %idx = !s%bestc, %one
+    let %ok = L%idx, %alen
+    T+%ok ? @put_ok() : @skip()
+  blk @put_ok
+    let %ch = g%alpha, %idx
+    p%out, %olen, %ch
+    let %nol2 = !a%olen, %one
+    let %nt2 = !a%t, %one
+    J@tl(%nt2, %bestc, %nol2)
+  blk @skip
+    let %nt3 = !a%t, %one
+    J@tl(%nt3, %bestc, %olen)
+  blk @done
+    R%olen
+
+fn ^ds_block_f32 pPpiiiiiiippip
+  blk @entry %x:p %ptrs:p %di:i %pi:i %ci:i %co:i %k:i %sh:i %sw:i %hp:p %wp:p %do_se:i %out_p:p
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %h = li%hp, %z
+    let %w = li%wp, %z
+    let %dp1 = !a%di, %one
+    let %dp2 = !a%di, %two
+    let %dw_w = lp%ptrs, %di
+    let %dw_b = lp%ptrs, %dp1
+    let %dw_l = lp%ptrs, %dp2
+    let %dls = le%dw_l, %z
+    let %dlt = le%dw_l, %one
+    let %dx = c^dw_conv_lab_f32(%x, %h, %w, %ci, %dw_w, %dw_b, %dls, %dlt, %k, %sh, %sw, %hp, %wp)
+    Y8(%x)
+    let %dh = li%hp, %z
+    let %dw = li%wp, %z
+    let %se1 = E%do_se, %one
+    T%se1 ? @do_se1() : @chk_se2()
+  blk @do_se1
+    let %s65 = ki65
+    let %s66 = ki66
+    let %s67 = ki67
+    let %s68 = ki68
+    let %cm60 = ki60
+    let %w1 = lp%ptrs, %s65
+    let %b1 = lp%ptrs, %s66
+    let %w2 = lp%ptrs, %s67
+    let %b2 = lp%ptrs, %s68
+    x^se_block_f32(%dx, %dh, %dw, %ci, %w1, %b1, %cm60, %w2, %b2)
+    J@pw()
+  blk @chk_se2
+    let %se2 = E%do_se, %two
+    T%se2 ? @do_se2() : @pw()
+  blk @do_se2
+    let %s75 = ki75
+    let %s76 = ki76
+    let %s77 = ki77
+    let %s78 = ki78
+    let %cm120 = ki120
+    let %w1b = lp%ptrs, %s75
+    let %b1b = lp%ptrs, %s76
+    let %w2b = lp%ptrs, %s77
+    let %b2b = lp%ptrs, %s78
+    x^se_block_f32(%dx, %dh, %dw, %ci, %w1b, %b1b, %cm120, %w2b, %b2b)
+    J@pw()
+  blk @pw
+    let %pp1 = !a%pi, %one
+    let %pp2 = !a%pi, %two
+    let %pw_w = lp%ptrs, %pi
+    let %pw_b = lp%ptrs, %pp1
+    let %pw_l = lp%ptrs, %pp2
+    let %pls = le%pw_l, %z
+    let %plt = le%pw_l, %one
+    let %m = !m%dh, %dw
+    let %res = c^gemm_bias_act_f32(%dx, %pw_w, %pw_b, %m, %ci, %co, %one, %pls, %plt)
+    Y8(%dx)
+    R%res
+
+fn ^run_ppv4_f32 iPiiPPp
+  blk @entry %gray:p %h:i %w:i %stem_w:p %ptrs:p %out_buf:p
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c6 = ki6
+    let %c8 = ki8
+    let %c16 = ki16
+    let %c32 = ki32
+    let %c60 = ki60
+    let %c64 = ki64
+    let %c97 = ki97
+    let %c120 = ki120
+    let %c128 = ki128
+    let %c240 = ki240
+    let %c480 = ki480
+    let %c960 = ki960
+    let %e0 = ke0.0
+    let %e1 = ke1.0
+    let %sb = lp%ptrs, %one
+    let %x0 = c^stem_conv_f32(%gray, %h, %w, %stem_w, %sb)
+    let %hp = Y11(%c8)
+    let %wp = Y11(%c8)
+    let %h0 = d%h, %two
+    let %w0 = d%w, %two
+    w%hp, %z, %h0
+    w%wp, %z, %w0
+    let %d0 = ki2
+    let %p0 = ki5
+    let %x1 = c^ds_block_f32(%x0, %ptrs, %d0, %p0, %c16, %c32, %three, %one, %one, %hp, %wp, %z, %hp)
+    let %d1 = ki8
+    let %p1 = ki11
+    let %x2 = c^ds_block_f32(%x1, %ptrs, %d1, %p1, %c32, %c64, %three, %one, %one, %hp, %wp, %z, %hp)
+    let %d2 = ki14
+    let %p2 = ki17
+    let %x3 = c^ds_block_f32(%x2, %ptrs, %d2, %p2, %c64, %c64, %three, %one, %one, %hp, %wp, %z, %hp)
+    let %d3 = ki20
+    let %p3 = ki23
+    let %x4 = c^ds_block_f32(%x3, %ptrs, %d3, %p3, %c64, %c128, %three, %two, %one, %hp, %wp, %z, %hp)
+    let %d4 = ki26
+    let %p4 = ki29
+    let %x5 = c^ds_block_f32(%x4, %ptrs, %d4, %p4, %c128, %c128, %three, %one, %one, %hp, %wp, %z, %hp)
+    let %d5 = ki32
+    let %p5 = ki35
+    let %x6 = c^ds_block_f32(%x5, %ptrs, %d5, %p5, %c128, %c240, %three, %one, %two, %hp, %wp, %z, %hp)
+    let %d6 = ki38
+    let %p6 = ki41
+    let %x7 = c^ds_block_f32(%x6, %ptrs, %d6, %p6, %c240, %c240, %c5, %one, %one, %hp, %wp, %z, %hp)
+    let %d7 = ki44
+    let %p7 = ki47
+    let %x8 = c^ds_block_f32(%x7, %ptrs, %d7, %p7, %c240, %c240, %c5, %one, %one, %hp, %wp, %z, %hp)
+    let %d8 = ki50
+    let %p8 = ki53
+    let %x9 = c^ds_block_f32(%x8, %ptrs, %d8, %p8, %c240, %c240, %c5, %one, %one, %hp, %wp, %z, %hp)
+    let %d9 = ki56
+    let %p9 = ki59
+    let %x10 = c^ds_block_f32(%x9, %ptrs, %d9, %p9, %c240, %c240, %c5, %one, %one, %hp, %wp, %z, %hp)
+    let %d10 = ki62
+    let %p10 = ki69
+    let %x11 = c^ds_block_f32(%x10, %ptrs, %d10, %p10, %c240, %c480, %c5, %two, %one, %hp, %wp, %one, %hp)
+    let %d11 = ki72
+    let %p11 = ki79
+    let %x12 = c^ds_block_f32(%x11, %ptrs, %d11, %p11, %c480, %c480, %c5, %one, %one, %hp, %wp, %two, %hp)
+    let %d12 = ki82
+    let %p12 = ki85
+    let %x13 = c^ds_block_f32(%x12, %ptrs, %d12, %p12, %c480, %c480, %c5, %two, %one, %hp, %wp, %z, %hp)
+    let %d13 = ki88
+    let %p13 = ki91
+    let %x14 = c^ds_block_f32(%x13, %ptrs, %d13, %p13, %c480, %c480, %c5, %one, %one, %hp, %wp, %z, %hp)
+    let %fw = li%wp, %z
+    let %sl = d%fw, %two
+    let %skn = !m%sl, %c480
+    let %skb = !m%skn, %c4
+    let %skip = Y11(%skb)
+    let %inv6 = ke0.16666667
+    J@oxl(%z)
+  blk @oxl %ox:i
+    let %oxlt = L%ox, %sl
+    T+%oxlt ? @oxb() : @neck()
+  blk @oxb
+    let %dbase = !m%ox, %c480
+    J@kyl(%z)
+  blk @kyl %ky:i
+    let %kylt = L%ky, %three
+    T+%kylt ? @kyb() : @div_init()
+  blk @kyb
+    let %roff = !m%ky, %fw
+    J@kxl(%z)
+  blk @kxl %kx:i
+    let %kxlt = L%kx, %two
+    T+%kxlt ? @kxb() : @kyn()
+  blk @kxb
+    let %ox2 = !m%ox, %two
+    let %oxk = !a%ox2, %kx
+    let %rx = !a%roff, %oxk
+    let %sb2 = !m%rx, %c480
+    J@pcl(%z)
+  blk @pcl %pc:i
+    let %pclt = L%pc, %c480
+    T+%pclt ? @pcs() : @kxn()
+  blk @pcs
+    let %si = !a%sb2, %pc
+    let %di = !a%dbase, %pc
+    let %xv = le%x14, %si
+    let %sv = le%skip, %di
+    let %nv = !a%sv, %xv
+    w%skip, %di, %nv
+    let %npc = !a%pc, %one
+    J@pcl(%npc)
+  blk @kxn
+    let %nkx = !a%kx, %one
+    J@kxl(%nkx)
+  blk @kyn
+    let %nky = !a%ky, %one
+    J@kyl(%nky)
+  blk @div_init
+    J@dl(%z)
+  blk @dl %dc:i
+    let %dclt = L%dc, %c480
+    T+%dclt ? @ds() : @oxn()
+  blk @ds
+    let %di2 = !a%dbase, %dc
+    let %dv = le%skip, %di2
+    let %dres = !m%dv, %inv6
+    w%skip, %di2, %dres
+    let %ndc = !a%dc, %one
+    J@dl(%ndc)
+  blk @oxn
+    let %nox = !a%ox, %one
+    J@oxl(%nox)
+  blk @neck
+    Y8(%x14)
+    let %i94 = ki94
+    let %i95 = ki95
+    let %i96 = ki96
+    let %i97 = ki97
+    let %w94 = lp%ptrs, %i94
+    let %b95 = lp%ptrs, %i95
+    let %w96 = lp%ptrs, %i96
+    let %b97 = lp%ptrs, %i97
+    let %zn = c^conv1x3_swish_f32(%skip, %sl, %c480, %w94, %b95, %c60)
+    let %seq0 = c^gemm_bias_act_f32(%zn, %w96, %b97, %sl, %c60, %c120, %two, %e1, %e0)
+    Y8(%zn)
+    let %i98 = ki98
+    let %seq1 = c^svtr_block_f32(%seq0, %sl, %ptrs, %i98)
+    Y8(%seq0)
+    let %i110 = ki110
+    let %seq2 = c^svtr_block_f32(%seq1, %sl, %ptrs, %i110)
+    Y8(%seq1)
+    let %i122 = ki122
+    let %i123 = ki123
+    let %w122 = lp%ptrs, %i122
+    let %b123 = lp%ptrs, %i123
+    let %c1mf = ki1000000
+    let %f1mf = Cf%c1mf
+    let %f1_e = kf1.0
+    let %eps6 = !d%f1_e, %f1mf
+    let %seq_ln = c^layer_norm_f32(%seq2, %sl, %c120, %w122, %b123, %eps6)
+    Y8(%seq2)
+    let %i124 = ki124
+    let %i125 = ki125
+    let %w124 = lp%ptrs, %i124
+    let %b125 = lp%ptrs, %i125
+    let %post1 = c^gemm_bias_act_f32(%seq_ln, %w124, %b125, %sl, %c120, %c480, %two, %e1, %e0)
+    Y8(%seq_ln)
+    let %catn = !m%sl, %c960
+    let %catb = !m%catn, %c4
+    let %cat = Y0(%catb)
+    J@cat_t(%z)
+  blk @cat_t %ct:i
+    let %ctlt = L%ct, %sl
+    T+%ctlt ? @cat_ci() : @head()
+  blk @cat_ci
+    let %so = !m%ct, %c480
+    let %do = !m%ct, %c960
+    J@cat_c(%z)
+  blk @cat_c %cc:i
+    let %cclt = L%cc, %c480
+    T+%cclt ? @cat_s() : @cat_tn()
+  blk @cat_s
+    let %si3 = !a%so, %cc
+    let %di3 = !a%do, %cc
+    let %di4 = !a%di3, %c480
+    let %vsk = le%skip, %si3
+    let %vpo = le%post1, %si3
+    w%cat, %di3, %vsk
+    w%cat, %di4, %vpo
+    let %ncc = !a%cc, %one
+    J@cat_c(%ncc)
+  blk @cat_tn
+    let %nct = !a%ct, %one
+    J@cat_t(%nct)
+  blk @head
+    Y8(%skip)
+    Y8(%post1)
+    let %i126 = ki126
+    let %i127 = ki127
+    let %i128 = ki128
+    let %i129 = ki129
+    let %i130 = ki130
+    let %i131 = ki131
+    let %w126 = lp%ptrs, %i126
+    let %b127 = lp%ptrs, %i127
+    let %w128 = lp%ptrs, %i128
+    let %b129 = lp%ptrs, %i129
+    let %w130 = lp%ptrs, %i130
+    let %b131 = lp%ptrs, %i131
+    let %post2 = c^conv1x3_swish_f32(%cat, %sl, %c960, %w126, %b127, %c60)
+    Y8(%cat)
+    let %post3 = c^gemm_bias_act_f32(%post2, %w128, %b129, %sl, %c60, %c120, %two, %e1, %e0)
+    Y8(%post2)
+    let %logits = c^gemm_bias_act_f32(%post3, %w130, %b131, %sl, %c120, %c97, %z, %e1, %e0)
+    Y8(%post3)
+    let %tlen = c^ctc_decode_f32(%logits, %sl, %c97, %out_buf)
+    Y8(%logits)
+    Y8(%hp)
+    Y8(%wp)
+    R%tlen
+
+# ---- Bitstream reader state in 3-i64 array: [0]=byte_pos, [1]=bitbuf, [2]=bitcnt ----
+
+fn ^bs_bits ipipi
+  blk @entry %in:p %in_len:i %st:p %need:i
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %eight = ki8
+    let %pos0 = li%st, %z
+    let %bb0 = li%st, %one
+    let %bc0 = li%st, %two
+    J@fill(%pos0, %bb0, %bc0)
+  blk @fill %pos:i %bb:i %bc:i
+    let %lt = L%bc, %need
+    T+%lt ? @load() : @take()
+  blk @load
+    let %ok = L%pos, %in_len
+    T+%ok ? @byte() : @eof()
+  blk @byte
+    let %b = g%in, %pos
+    let %sh = S%b, %bc
+    let %nbb = O%bb, %sh
+    let %nbc = !a%bc, %eight
+    let %npos = !a%pos, %one
+    J@fill(%npos, %nbb, %nbc)
+  blk @eof
+    let %neg1 = ki-1
+    R%neg1
+  blk @take
+    let %sh1 = S%one, %need
+    let %mask = !s%sh1, %one
+    let %val = A%bb, %mask
+    let %rbb = H%bb, %need
+    let %rbc = !s%bc, %need
+    w%st, %z, %pos
+    w%st, %one, %rbb
+    w%st, %two, %rbc
+    R%val
+
+# ---- Canonical Huffman (count[16] + symbol[320]) ----
+
+fn ^huff_construct ipipp
+  blk @entry %lengths:p %n:i %count:p %symbol:p
+    let %z = ki0
+    let %one = ki1
+    let %c16 = ki16
+    J@clr(%z)
+  blk @clr %i:i
+    let %lt = L%i, %c16
+    T+%lt ? @clr_b() : @cnt_init()
+  blk @clr_b
+    w%count, %i, %z
+    let %ni = !a%i, %one
+    J@clr(%ni)
+  blk @cnt_init
+    J@cnt(%z)
+  blk @cnt %j:i
+    let %ltj = L%j, %n
+    T+%ltj ? @cnt_b() : @off_init()
+  blk @cnt_b
+    let %ln = li%lengths, %j
+    let %old = li%count, %ln
+    let %nw = !a%old, %one
+    w%count, %ln, %nw
+    let %nj = !a%j, %one
+    J@cnt(%nj)
+  blk @off_init
+    let %sz16 = ki128
+    let %offs = Y11(%sz16)
+    w%offs, %one, %z
+    J@off_l(%one)
+  blk @off_l %k:i
+    let %c15 = ki15
+    let %ltk = L%k, %c15
+    T+%ltk ? @off_b() : @fill_init()
+  blk @off_b
+    let %ok = li%offs, %k
+    let %ck = li%count, %k
+    let %sum = !a%ok, %ck
+    let %kp1 = !a%k, %one
+    w%offs, %kp1, %sum
+    J@off_l(%kp1)
+  blk @fill_init
+    J@fill_l(%z)
+  blk @fill_l %s:i
+    let %lts = L%s, %n
+    T+%lts ? @fill_b() : @done()
+  blk @fill_b
+    let %sl = li%lengths, %s
+    let %nz = G%sl, %z
+    T%nz ? @fill_put() : @fill_nxt()
+  blk @fill_put
+    let %idx = li%offs, %sl
+    w%symbol, %idx, %s
+    let %nidx = !a%idx, %one
+    w%offs, %sl, %nidx
+    let %ns = !a%s, %one
+    J@fill_l(%ns)
+  blk @fill_nxt
+    let %ns2 = !a%s, %one
+    J@fill_l(%ns2)
+  blk @done
+    Y8(%offs)
+    R%z
+
+fn ^huff_decode ipippp
+  blk @entry %in:p %in_len:i %st:p %count:p %symbol:p
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %c16 = ki16
+    let %neg1 = ki-1
+    let %pos0 = li%st, %z
+    let %bb0 = li%st, %one
+    let %bc0 = li%st, %two
+    let %eight = ki8
+    J@l(%one, %z, %z, %z, %pos0, %bb0, %bc0)
+  blk @l %len:i %code:i %first:i %index:i %pos:i %bb:i %bc:i
+    let %ok_l = L%len, %c16
+    T+%ok_l ? @need_bit() : @fail()
+  blk @need_bit
+    let %has_b = G%bc, %z
+    T+%has_b ? @got_bit(%pos, %bb, %bc) : @refill()
+  blk @refill
+    let %ok_p = L%pos, %in_len
+    T+%ok_p ? @rd_b() : @fail()
+  blk @rd_b
+    let %by = g%in, %pos
+    let %npos = !a%pos, %one
+    J@got_bit(%npos, %by, %eight)
+  blk @got_bit %gp:i %gb:i %gc:i
+    let %bit = A%gb, %one
+    let %ngb = H%gb, %one
+    let %ngc = !s%gc, %one
+    let %c_sh = S%code, %one
+    let %nc = O%c_sh, %bit
+    let %cnt = li%count, %len
+    let %cm = !s%nc, %cnt
+    let %hit = L%cm, %first
+    T-%hit ? @found() : @nxt()
+  blk @found
+    w%st, %z, %gp
+    w%st, %one, %ngb
+    w%st, %two, %ngc
+    let %diff = !s%nc, %first
+    let %si = !a%index, %diff
+    let %sym = li%symbol, %si
+    R%sym
+  blk @nxt
+    let %nidx = !a%index, %cnt
+    let %fs = !a%first, %cnt
+    let %nf = S%fs, %one
+    let %nlen = !a%len, %one
+    J@l(%nlen, %nc, %nf, %nidx, %gp, %ngb, %ngc)
+  blk @fail
+    R%neg1
+
+# ---- RFC 1951 Length/Distance Base & Extra-bit Tables ----
+
+fn ^init_deflate_tables vpppp
+  blk @entry %lbase:p %lext:p %dbase:p %dext:p
+    # Length codes 257..285 (index 0..28)
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k5 = ki5
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k9 = ki9
+    let %k10 = ki10
+    let %k11 = ki11
+    let %k12 = ki12
+    let %k13 = ki13
+    let %k14 = ki14
+    let %k15 = ki15
+    let %k16 = ki16
+    let %k17 = ki17
+    let %k18 = ki18
+    let %k19 = ki19
+    let %k20 = ki20
+    let %k21 = ki21
+    let %k22 = ki22
+    let %k23 = ki23
+    let %k24 = ki24
+    let %k25 = ki25
+    let %k26 = ki26
+    let %k27 = ki27
+    let %k28 = ki28
+    let %k29 = ki29
+    let %k30 = ki30
+    let %v19 = ki19
+    let %v23 = ki23
+    let %v27 = ki27
+    let %v31 = ki31
+    let %v35 = ki35
+    let %v43 = ki43
+    let %v51 = ki51
+    let %v59 = ki59
+    let %v67 = ki67
+    let %v83 = ki83
+    let %v99 = ki99
+    let %v115 = ki115
+    let %v131 = ki131
+    let %v163 = ki163
+    let %v195 = ki195
+    let %v227 = ki227
+    let %v258 = ki258
+    w%lbase, %k0, %k3
+    w%lbase, %k1, %k4
+    w%lbase, %k2, %k5
+    w%lbase, %k3, %k6
+    w%lbase, %k4, %k7
+    w%lbase, %k5, %k8
+    w%lbase, %k6, %k9
+    w%lbase, %k7, %k10
+    w%lbase, %k8, %k11
+    w%lbase, %k9, %k13
+    w%lbase, %k10, %k15
+    w%lbase, %k11, %k17
+    w%lbase, %k12, %v19
+    w%lbase, %k13, %v23
+    w%lbase, %k14, %v27
+    w%lbase, %k15, %v31
+    w%lbase, %k16, %v35
+    w%lbase, %k17, %v43
+    w%lbase, %k18, %v51
+    w%lbase, %k19, %v59
+    w%lbase, %k20, %v67
+    w%lbase, %k21, %v83
+    w%lbase, %k22, %v99
+    w%lbase, %k23, %v115
+    w%lbase, %k24, %v131
+    w%lbase, %k25, %v163
+    w%lbase, %k26, %v195
+    w%lbase, %k27, %v227
+    w%lbase, %k28, %v258
+    w%lext, %k0, %k0
+    w%lext, %k1, %k0
+    w%lext, %k2, %k0
+    w%lext, %k3, %k0
+    w%lext, %k4, %k0
+    w%lext, %k5, %k0
+    w%lext, %k6, %k0
+    w%lext, %k7, %k0
+    w%lext, %k8, %k1
+    w%lext, %k9, %k1
+    w%lext, %k10, %k1
+    w%lext, %k11, %k1
+    w%lext, %k12, %k2
+    w%lext, %k13, %k2
+    w%lext, %k14, %k2
+    w%lext, %k15, %k2
+    w%lext, %k16, %k3
+    w%lext, %k17, %k3
+    w%lext, %k18, %k3
+    w%lext, %k19, %k3
+    w%lext, %k20, %k4
+    w%lext, %k21, %k4
+    w%lext, %k22, %k4
+    w%lext, %k23, %k4
+    w%lext, %k24, %k5
+    w%lext, %k25, %k5
+    w%lext, %k26, %k5
+    w%lext, %k27, %k5
+    w%lext, %k28, %k0
+    # Distance codes 0..29
+    let %d33 = ki33
+    let %d49 = ki49
+    let %d65 = ki65
+    let %d97 = ki97
+    let %d129 = ki129
+    let %d193 = ki193
+    let %d257 = ki257
+    let %d385 = ki385
+    let %d513 = ki513
+    let %d769 = ki769
+    let %d1025 = ki1025
+    let %d1537 = ki1537
+    let %d2049 = ki2049
+    let %d3073 = ki3073
+    let %d4097 = ki4097
+    let %d6145 = ki6145
+    let %d8193 = ki8193
+    let %d12289 = ki12289
+    let %d16385 = ki16385
+    let %d24577 = ki24577
+    w%dbase, %k0, %k1
+    w%dbase, %k1, %k2
+    w%dbase, %k2, %k3
+    w%dbase, %k3, %k4
+    w%dbase, %k4, %k5
+    w%dbase, %k5, %k7
+    w%dbase, %k6, %k9
+    w%dbase, %k7, %k13
+    w%dbase, %k8, %k17
+    w%dbase, %k9, %k25
+    w%dbase, %k10, %d33
+    w%dbase, %k11, %d49
+    w%dbase, %k12, %d65
+    w%dbase, %k13, %d97
+    w%dbase, %k14, %d129
+    w%dbase, %k15, %d193
+    w%dbase, %k16, %d257
+    w%dbase, %k17, %d385
+    w%dbase, %k18, %d513
+    w%dbase, %k19, %d769
+    w%dbase, %k20, %d1025
+    w%dbase, %k21, %d1537
+    w%dbase, %k22, %d2049
+    w%dbase, %k23, %d3073
+    w%dbase, %k24, %d4097
+    w%dbase, %k25, %d6145
+    w%dbase, %k26, %d8193
+    w%dbase, %k27, %d12289
+    w%dbase, %k28, %d16385
+    w%dbase, %k29, %d24577
+    w%dext, %k0, %k0
+    w%dext, %k1, %k0
+    w%dext, %k2, %k0
+    w%dext, %k3, %k0
+    w%dext, %k4, %k1
+    w%dext, %k5, %k1
+    w%dext, %k6, %k2
+    w%dext, %k7, %k2
+    w%dext, %k8, %k3
+    w%dext, %k9, %k3
+    w%dext, %k10, %k4
+    w%dext, %k11, %k4
+    w%dext, %k12, %k5
+    w%dext, %k13, %k5
+    w%dext, %k14, %k6
+    w%dext, %k15, %k6
+    w%dext, %k16, %k7
+    w%dext, %k17, %k7
+    w%dext, %k18, %k8
+    w%dext, %k19, %k8
+    w%dext, %k20, %k9
+    w%dext, %k21, %k9
+    w%dext, %k22, %k10
+    w%dext, %k23, %k10
+    w%dext, %k24, %k11
+    w%dext, %k25, %k11
+    w%dext, %k26, %k12
+    w%dext, %k27, %k12
+    w%dext, %k28, %k13
+    w%dext, %k29, %k13
+    R
+
+# Main RFC 1951 DEFLATE inflate: returns decompressed byte length or negative error code
+fn ^inflate ipipi
+  blk @entry %in:p %in_len:i %out:p %out_cap:i
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %four = ki4
+    let %five = ki5
+    let %seven = ki7
+    let %eight = ki8
+    let %nine = ki9
+    let %c16 = ki16
+    let %c17 = ki17
+    let %c18 = ki18
+    let %c19 = ki19
+    let %c32 = ki32
+    let %c144 = ki144
+    let %c256 = ki256
+    let %c257 = ki257
+    let %c280 = ki280
+    let %c288 = ki288
+    let %c320 = ki320
+    let %neg1 = ki-1
+    let %st = Y11(%c32)
+    w%st, %z, %z
+    w%st, %one, %z
+    w%st, %two, %z
+    let %sz256 = ki256
+    let %lbase = Y11(%sz256)
+    let %lext = Y11(%sz256)
+    let %dbase = Y11(%sz256)
+    let %dext = Y11(%sz256)
+    x^init_deflate_tables(%lbase, %lext, %dbase, %dext)
+    let %sz128 = ki128
+    let %sz2560 = ki2560
+    let %lc_cnt = Y11(%sz128)
+    let %lc_sym = Y11(%sz2560)
+    let %dc_cnt = Y11(%sz128)
+    let %dc_sym = Y11(%sz2560)
+    let %cc_cnt = Y11(%sz128)
+    let %cc_sym = Y11(%sz2560)
+    let %lens = Y11(%sz2560)
+    let %order = Y11(%sz256)
+    # RFC 1951 code-length order: 16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15
+    let %c6 = ki6
+    let %c10 = ki10
+    let %c11 = ki11
+    let %c12 = ki12
+    let %c13 = ki13
+    let %c14 = ki14
+    let %c15 = ki15
+    w%order, %z, %c16
+    w%order, %one, %c17
+    w%order, %two, %c18
+    w%order, %three, %z
+    w%order, %four, %eight
+    w%order, %five, %seven
+    w%order, %c6, %nine
+    w%order, %seven, %c6
+    w%order, %eight, %c10
+    w%order, %nine, %five
+    w%order, %c10, %c11
+    w%order, %c11, %four
+    w%order, %c12, %c12
+    w%order, %c13, %three
+    w%order, %c14, %c13
+    w%order, %c15, %two
+    w%order, %c16, %c14
+    w%order, %c17, %one
+    w%order, %c18, %c15
+    J@blk_loop(%z)
+  blk @blk_loop %op:i
+    let %last = c^bs_bits(%in, %in_len, %st, %one)
+    let %btype = c^bs_bits(%in, %in_len, %st, %two)
+    let %is_0 = E%btype, %z
+    T%is_0 ? @stored() : @chk_1()
+  blk @chk_1
+    let %is_1 = E%btype, %one
+    T%is_1 ? @fixed() : @chk_2()
+  blk @chk_2
+    let %is_2 = E%btype, %two
+    T%is_2 ? @dynamic() : @err_bad()
+  blk @stored
+    # Align to next byte boundary
+    w%st, %one, %z
+    w%st, %two, %z
+    let %spos = li%st, %z
+    let %sp4 = !a%spos, %four
+    let %sbad = G%sp4, %in_len
+    T-%sbad ? @err_bad() : @stored_cp()
+  blk @stored_cp
+    let %lo0 = g%in, %spos
+    let %p1 = !a%spos, %one
+    let %hi0 = g%in, %p1
+    let %s_hi = S%hi0, %eight
+    let %slen = O%lo0, %s_hi
+    let %src0 = !a%spos, %four
+    let %_p = !a%src0, %slen
+    w%st, %z, %_p
+    J@sc_l(%z, %op)
+  blk @sc_l %si:i %sop:i
+    let %ok_s = L%si, %slen
+    T+%ok_s ? @sc_b() : @blk_done(%sop)
+  blk @sc_b
+    let %sidx = !a%src0, %si
+    let %sb = g%in, %sidx
+    p%out, %sop, %sb
+    let %nsi = !a%si, %one
+    let %nsop = !a%sop, %one
+    J@sc_l(%nsi, %nsop)
+  blk @fixed
+    J@fx_l(%z)
+  blk @fx_l %fi:i
+    let %okf = L%fi, %c288
+    T+%okf ? @fx_b() : @fx_d()
+  blk @fx_b
+    let %l144 = L%fi, %c144
+    let %l256 = L%fi, %c256
+    let %l280 = L%fi, %c280
+    let %t1 = Q%l280, %seven, %eight
+    let %t2 = Q%l256, %nine, %t1
+    let %fl = Q%l144, %eight, %t2
+    w%lens, %fi, %fl
+    let %nfi = !a%fi, %one
+    J@fx_l(%nfi)
+  blk @fx_d
+    let %_hc1 = c^huff_construct(%lens, %c288, %lc_cnt, %lc_sym)
+    J@fxd_l(%z)
+  blk @fxd_l %di:i
+    let %okd = L%di, %c32
+    T+%okd ? @fxd_b() : @fxd_d()
+  blk @fxd_b
+    w%lens, %di, %five
+    let %ndi = !a%di, %one
+    J@fxd_l(%ndi)
+  blk @fxd_d
+    let %_hc2 = c^huff_construct(%lens, %c32, %dc_cnt, %dc_sym)
+    J@codes(%op)
+  blk @dynamic
+    let %hlit_r = c^bs_bits(%in, %in_len, %st, %five)
+    let %hlit = !a%hlit_r, %c257
+    let %hdist_r = c^bs_bits(%in, %in_len, %st, %five)
+    let %hdist = !a%hdist_r, %one
+    let %hclen_r = c^bs_bits(%in, %in_len, %st, %four)
+    let %hclen = !a%hclen_r, %four
+    J@cc_clr(%z)
+  blk @cc_clr %ci:i
+    let %okc = L%ci, %c19
+    T+%okc ? @cc_clr_b() : @cc_rd(%z)
+  blk @cc_clr_b
+    w%lens, %ci, %z
+    let %nci = !a%ci, %one
+    J@cc_clr(%nci)
+  blk @cc_rd %ri:i
+    let %okr = L%ri, %hclen
+    T+%okr ? @cc_rd_b() : @cc_bld()
+  blk @cc_rd_b
+    let %cv = c^bs_bits(%in, %in_len, %st, %three)
+    let %oidx = li%order, %ri
+    w%lens, %oidx, %cv
+    let %nri = !a%ri, %one
+    J@cc_rd(%nri)
+  blk @cc_bld
+    let %_hcc = c^huff_construct(%lens, %c19, %cc_cnt, %cc_sym)
+    let %tot_n = !a%hlit, %hdist
+    J@dl_loop(%z)
+  blk @dl_loop %di2:i
+    let %okdl = L%di2, %tot_n
+    T+%okdl ? @dl_dec() : @dl_bld()
+  blk @dl_dec
+    let %csym = c^huff_decode(%in, %in_len, %st, %cc_cnt, %cc_sym)
+    let %cbad = L%csym, %z
+    T-%cbad ? @err_bad() : @dl_chk16()
+  blk @dl_chk16
+    let %is_lit = L%csym, %c16
+    T+%is_lit ? @dl_lit() : @dl_rep()
+  blk @dl_lit
+    w%lens, %di2, %csym
+    let %ndi2 = !a%di2, %one
+    J@dl_loop(%ndi2)
+  blk @dl_rep
+    let %is_16 = E%csym, %c16
+    T%is_16 ? @rep16() : @rep17_18()
+  blk @rep16
+    let %pm1 = !s%di2, %one
+    let %pval = li%lens, %pm1
+    let %rx0 = c^bs_bits(%in, %in_len, %st, %two)
+    let %rc0 = !a%rx0, %three
+    J@rep_fill(%di2, %pval, %rc0)
+  blk @rep17_18
+    let %is_17 = E%csym, %c17
+    T%is_17 ? @rep17() : @rep18()
+  blk @rep17
+    let %rx1 = c^bs_bits(%in, %in_len, %st, %three)
+    let %rc1 = !a%rx1, %three
+    J@rep_fill(%di2, %z, %rc1)
+  blk @rep18
+    let %rx2 = c^bs_bits(%in, %in_len, %st, %seven)
+    let %rc2 = !a%rx2, %c11
+    J@rep_fill(%di2, %z, %rc2)
+  blk @rep_fill %ri2:i %rval:i %rcnt:i
+    let %has_r = G%rcnt, %z
+    T+%has_r ? @rep_put() : @dl_loop(%ri2)
+  blk @rep_put
+    w%lens, %ri2, %rval
+    let %nri2 = !a%ri2, %one
+    let %nrc = !s%rcnt, %one
+    J@rep_fill(%nri2, %rval, %nrc)
+  blk @dl_bld
+    let %_hl = c^huff_construct(%lens, %hlit, %lc_cnt, %lc_sym)
+    let %hlit_b = S%hlit, %three
+    let %dlen_ptr2 = z%lens, %hlit_b
+    let %_hd = c^huff_construct(%dlen_ptr2, %hdist, %dc_cnt, %dc_sym)
+    J@codes(%op)
+  blk @codes %cop:i
+    let %sym = c^huff_decode(%in, %in_len, %st, %lc_cnt, %lc_sym)
+    let %sneg = L%sym, %z
+    T-%sneg ? @err_bad() : @chk_eob()
+  blk @chk_eob
+    let %is_lit2 = L%sym, %c256
+    T+%is_lit2 ? @emit_lit() : @chk_end()
+  blk @emit_lit
+    p%out, %cop, %sym
+    let %ncop = !a%cop, %one
+    J@codes(%ncop)
+  blk @chk_end
+    let %is_eob = E%sym, %c256
+    T%is_eob ? @blk_done(%cop) : @lz77()
+  blk @lz77
+    let %lidx = !s%sym, %c257
+    let %lb = li%lbase, %lidx
+    let %le = li%lext, %lidx
+    let %lex_v = c^bs_bits(%in, %in_len, %st, %le)
+    let %mlen = !a%lb, %lex_v
+    let %dsym = c^huff_decode(%in, %in_len, %st, %dc_cnt, %dc_sym)
+    let %dneg = L%dsym, %z
+    T-%dneg ? @err_bad() : @lz_dist()
+  blk @lz_dist
+    let %db = li%dbase, %dsym
+    let %de = li%dext, %dsym
+    let %dex_v = c^bs_bits(%in, %in_len, %st, %de)
+    let %mdist = !a%db, %dex_v
+    let %csrc = !s%cop, %mdist
+    let %oob_d = L%csrc, %z
+    T-%oob_d ? @err_bad() : @lz_cp(%z, %cop)
+  blk @lz_cp %ki:i %kop:i
+    let %ok_k = L%ki, %mlen
+    T+%ok_k ? @lz_put() : @codes(%kop)
+  blk @lz_put
+    let %cidx = !a%csrc, %ki
+    let %cb = g%out, %cidx
+    p%out, %kop, %cb
+    let %nki = !a%ki, %one
+    let %nkop = !a%kop, %one
+    J@lz_cp(%nki, %nkop)
+  blk @blk_done %dop:i
+    let %more = E%last, %z
+    T%more ? @blk_loop(%dop) : @finish(%dop)
+  blk @finish %fop:i
+    Y8(%st)
+    Y8(%lbase)
+    Y8(%lext)
+    Y8(%dbase)
+    Y8(%dext)
+    Y8(%lc_cnt)
+    Y8(%lc_sym)
+    Y8(%dc_cnt)
+    Y8(%dc_sym)
+    Y8(%cc_cnt)
+    Y8(%cc_sym)
+    Y8(%lens)
+    Y8(%order)
+    R%fop
+  blk @err_bad
+    Y8(%st)
+    Y8(%lbase)
+    Y8(%lext)
+    Y8(%dbase)
+    Y8(%dext)
+    Y8(%lc_cnt)
+    Y8(%lc_sym)
+    Y8(%dc_cnt)
+    Y8(%dc_sym)
+    Y8(%cc_cnt)
+    Y8(%cc_sym)
+    Y8(%lens)
+    Y8(%order)
+    R%neg1
+
+
+# ---- Pure-Air PNG Decoder (IHDR + multi-IDAT + zlib/DEFLATE + all 5 scanline filters) ----
+
+fn ^read_u32_be ipi
+  blk @entry %buf:p %off:i
+    let %one = ki1
+    let %c8 = ki8
+    let %c16 = ki16
+    let %c24 = ki24
+    let %b0 = g%buf, %off
+    let %o1 = !a%off, %one
+    let %b1 = g%buf, %o1
+    let %o2 = !a%o1, %one
+    let %b2 = g%buf, %o2
+    let %o3 = !a%o2, %one
+    let %b3 = g%buf, %o3
+    let %s0 = S%b0, %c24
+    let %s1 = S%b1, %c16
+    let %s2 = S%b2, %c8
+    let %t0 = O%s0, %s1
+    let %t1 = O%s2, %b3
+    let %r = O%t0, %t1
+    R%r
+
+fn ^abs_i ii
+  blk @entry %x:i
+    let %z = ki0
+    let %neg = L%x, %z
+    let %nx = !s%z, %x
+    let %r = Q%neg, %nx, %x
+    R%r
+
+fn ^paeth iiii
+  blk @entry %a:i %b:i %c:i
+    let %ab = !a%a, %b
+    let %p = !s%ab, %c
+    let %d0 = !s%p, %a
+    let %pa = c^abs_i(%d0)
+    let %d1 = !s%p, %b
+    let %pb = c^abs_i(%d1)
+    let %d2 = !s%p, %c
+    let %pc = c^abs_i(%d2)
+    let %l1 = L%pa, %pb
+    let %e1 = E%pa, %pb
+    let %le1 = O%l1, %e1
+    let %l2 = L%pa, %pc
+    let %e2 = E%pa, %pc
+    let %le2 = O%l2, %e2
+    let %pick_a = A%le1, %le2
+    let %l3 = L%pb, %pc
+    let %e3 = E%pb, %pc
+    let %pick_b = O%l3, %e3
+    let %bc = Q%pick_b, %b, %c
+    let %res = Q%pick_a, %a, %bc
+    R%res
+
+fn ^decode_png_f32 ppipp
+  blk @entry %buf:p %len:i %out_w:p %out_h:p
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %four = ki4
+    let %c6 = ki6
+    let %c8 = ki8
+    let %c12 = ki12
+    let %c255 = ki255
+    let %np = kp0
+    let %c_ihdr = ki1229472850
+    let %c_idat = ki1229209940
+    let %c_iend = ki1229278788
+    let %idat_buf = Y0(%len)
+    J@scan(%c8, %z, %z, %z, %z)
+  blk @scan %pos:i %w:i %h:i %ct:i %idlen:i
+    let %end12 = !a%pos, %c12
+    let %oob = G%end12, %len
+    T-%oob ? @do_inf() : @chk_chunk()
+  blk @chk_chunk
+    let %clen = c^read_u32_be(%buf, %pos)
+    let %toff = !a%pos, %four
+    let %ctype = c^read_u32_be(%buf, %toff)
+    let %doff = !a%pos, %c8
+    let %nxt0 = !a%doff, %clen
+    let %nxt = !a%nxt0, %four
+    let %is_ih = E%ctype, %c_ihdr
+    T%is_ih ? @ihdr() : @chk_id()
+  blk @ihdr
+    let %nw = c^read_u32_be(%buf, %doff)
+    let %hoff = !a%doff, %four
+    let %nh = c^read_u32_be(%buf, %hoff)
+    let %c9 = ki9
+    let %ctoff = !a%doff, %c9
+    let %nct = g%buf, %ctoff
+    J@scan(%nxt, %nw, %nh, %nct, %idlen)
+  blk @chk_id
+    let %is_id = E%ctype, %c_idat
+    T%is_id ? @idat_cp(%z, %idlen) : @chk_ie()
+  blk @idat_cp %ci:i %op:i
+    let %ok = L%ci, %clen
+    T+%ok ? @idat_b() : @scan(%nxt, %w, %h, %ct, %op)
+  blk @idat_b
+    let %si = !a%doff, %ci
+    let %sb = g%buf, %si
+    p%idat_buf, %op, %sb
+    let %nci = !a%ci, %one
+    let %nop = !a%op, %one
+    J@idat_cp(%nci, %nop)
+  blk @chk_ie
+    let %is_ie = E%ctype, %c_iend
+    T%is_ie ? @do_inf() : @scan(%nxt, %w, %h, %ct, %idlen)
+  blk @do_inf
+    # Determine bytes per pixel from color_type: 0->1, 2->3, 4->2, 6->4
+    let %is_2 = E%ct, %two
+    let %is_4 = E%ct, %four
+    let %is_6 = E%ct, %c6
+    let %b1 = Q%is_6, %four, %one
+    let %b2 = Q%is_4, %two, %b1
+    let %bpp = Q%is_2, %three, %b2
+    let %stride = !m%w, %bpp
+    let %s1 = !a%stride, %one
+    let %raw_cap = !m%s1, %h
+    let %raw = Y0(%raw_cap)
+    # Skip 2-byte zlib header (CMF, FLG) before raw DEFLATE stream
+    let %dlen = !s%idlen, %two
+    let %dptr = z%idat_buf, %two
+    let %got = c^inflate(%dptr, %dlen, %raw, %raw_cap)
+    Y8(%idat_buf)
+    let %bad_i = L%got, %z
+    T-%bad_i ? @err() : @unfilter()
+  blk @err
+    Y8(%raw)
+    R%np
+  blk @unfilter
+    let %img_sz = !m%stride, %h
+    let %img = Y0(%img_sz)
+    J@row_l(%z)
+  blk @row_l %y:i
+    let %okr = L%y, %h
+    T+%okr ? @row_b() : @to_f32()
+  blk @row_b
+    let %roff = !m%y, %s1
+    let %ft = g%raw, %roff
+    let %dst_r = !m%y, %stride
+    let %src_r = !a%roff, %one
+    let %has_prev = G%y, %z
+    let %ym1 = !s%y, %one
+    let %prev_r = !m%ym1, %stride
+    J@col_l(%z)
+  blk @col_l %x:i
+    let %okc = L%x, %stride
+    T+%okc ? @col_b() : @row_nxt()
+  blk @col_b
+    let %sidx = !a%src_r, %x
+    let %fx = g%raw, %sidx
+    let %didx = !a%dst_r, %x
+    let %ge_b = G%x, %bpp
+    let %eq_b = E%x, %bpp
+    let %has_l = O%ge_b, %eq_b
+    let %xm_b = !s%x, %bpp
+    let %li = !a%dst_r, %xm_b
+    let %lv_r = g%img, %li
+    let %la = Q%has_l, %lv_r, %z
+    let %ui = !a%prev_r, %x
+    let %uv_r = g%img, %ui
+    let %ub = Q%has_prev, %uv_r, %z
+    let %has_ul = A%has_l, %has_prev
+    let %uli = !a%prev_r, %xm_b
+    let %ulv_r = g%img, %uli
+    let %ulc = Q%has_ul, %ulv_r, %z
+    let %f0 = E%ft, %z
+    let %f1 = E%ft, %one
+    let %f2 = E%ft, %two
+    let %f3 = E%ft, %three
+    T%f0 ? @put(%fx) : @uf1()
+  blk @uf1
+    T%f1 ? @do_f1() : @uf2()
+  blk @do_f1
+    let %v1 = !a%fx, %la
+    J@put(%v1)
+  blk @uf2
+    T%f2 ? @do_f2() : @uf3()
+  blk @do_f2
+    let %v2 = !a%fx, %ub
+    J@put(%v2)
+  blk @uf3
+    T%f3 ? @do_f3() : @do_f4()
+  blk @do_f3
+    let %sum = !a%la, %ub
+    let %avg = H%sum, %one
+    let %v3 = !a%fx, %avg
+    J@put(%v3)
+  blk @do_f4
+    let %pv = c^paeth(%la, %ub, %ulc)
+    let %v4 = !a%fx, %pv
+    J@put(%v4)
+  blk @put %val:i
+    let %vb = A%val, %c255
+    p%img, %didx, %vb
+    let %nx = !a%x, %one
+    J@col_l(%nx)
+  blk @row_nxt
+    let %ny = !a%y, %one
+    J@row_l(%ny)
+  blk @to_f32
+    Y8(%raw)
+    w%out_w, %z, %w
+    w%out_h, %z, %h
+    let %n = !m%w, %h
+    let %nb = !m%n, %four
+    let %out = Y0(%nb)
+    let %inv255 = ke0.0039215686
+    let %half = ke0.5
+    let %twof = ke2.0
+    let %is_rgb = O%is_2, %is_6
+    J@cvt(%z)
+  blk @cvt %i:i
+    let %lt = L%i, %n
+    T+%lt ? @cvt_s() : @done()
+  blk @cvt_s
+    let %pi = !m%i, %bpp
+    T%is_rgb ? @cvt_rgb() : @cvt_gray()
+  blk @cvt_gray
+    let %gv = g%img, %pi
+    J@cvt_emit(%gv)
+  blk @cvt_rgb
+    let %r0 = g%img, %pi
+    let %p1 = !a%pi, %one
+    let %g0 = g%img, %p1
+    let %p2 = !a%p1, %one
+    let %b0 = g%img, %p2
+    let %k299 = ki299
+    let %k587 = ki587
+    let %k114 = ki114
+    let %k1000 = ki1000
+    let %mr = !m%r0, %k299
+    let %mg = !m%g0, %k587
+    let %mb = !m%b0, %k114
+    let %srg = !a%mr, %mg
+    let %srgb = !a%srg, %mb
+    let %lum = d%srgb, %k1000
+    J@cvt_emit(%lum)
+  blk @cvt_emit %px:i
+    let %pe = Ce%px
+    let %p01 = !m%pe, %inv255
+    let %pc = !s%p01, %half
+    let %ps = !m%pc, %twof
+    w%out, %i, %ps
+    let %ni = !a%i, %one
+    J@cvt(%ni)
+  blk @done
+    Y8(%img)
+    R%out

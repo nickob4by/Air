@@ -1,0 +1,354 @@
+namespace air_asm
+
+priv fn is_ws(b: u8) -> bool {
+    b == 32 || b == 9 || b == 13
+}
+
+priv fn is_ident(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95
+}
+
+priv fn trim_bytes(s: [u8]) -> [u8] {
+    let a: u64 = 0
+    while a < s.len() && is_ws(s[a]) { a += 1 }
+    let b = s.len()
+    while b > a && is_ws(s[b - 1]) { b -= 1 }
+    s[a..b]
+}
+
+priv fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn starts_with_str(s: [u8], p: str) -> bool {
+    if s.len() < p.len() { return false }
+    for i in 0..p.len() {
+        if s[i] != p.byte(i) { return false }
+    }
+    true
+}
+
+priv fn starts_with(s: [u8], p: [u8]) -> bool {
+    if s.len() < p.len() { return false }
+    for i in 0..p.len() {
+        if s[i] != p[i] { return false }
+    }
+    true
+}
+
+priv fn slice_eq_str(s: str, target: [u8]) -> bool {
+    if s.len() != target.len() { return false }
+    for i in 0..target.len() {
+        if s.byte(i) != target[i] { return false }
+    }
+    true
+}
+
+priv fn slice_to_str(s: [u8]) -> str fails { std.Malformed } {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    for c in s { b.push_byte(c) }
+    b.to_str()?
+}
+
+priv fn find_name(names: Vec<str>, target: [u8]) -> i64 {
+    // Search backwards so newer `let` bindings shadow earlier names cleanly
+    let i = names.len()
+    while i > 0 {
+        i -= 1
+        if slice_eq_str(names[i], target) {
+            return i.to_i64()
+        }
+    }
+    -1
+}
+
+priv fn emit_subst(
+    src: [u8],
+    reg_names: Vec<str>,
+    reg_ids: Vec<u64>,
+    blk_names: Vec<str>,
+    blk_ids: Vec<u64>,
+    fn_names: Vec<str>,
+    fn_ids: Vec<u64>,
+    line_no: u64,
+    mut out: std.bytes.Bytes,
+) -> bool needs { std.sys.Stdio } {
+    let i: u64 = 0
+    while i < src.len() {
+        let b = src[i]
+        // Support ks"..." sugar -> ks<len>:<unescaped bytes>
+        if b == 107 && i + 2 < src.len() && src[i + 1] == 115 && src[i + 2] == 34 {
+            i += 3
+            let raw = std.bytes.Bytes.with_capacity(64)
+            while i < src.len() && src[i] != 34 {
+                if src[i] == 92 && i + 1 < src.len() {
+                    let esc = src[i + 1]
+                    if esc == 110 { raw.push_byte(10) }
+                    else if esc == 116 { raw.push_byte(9) }
+                    else if esc == 114 { raw.push_byte(13) }
+                    else if esc == 34 { raw.push_byte(34) }
+                    else if esc == 92 { raw.push_byte(92) }
+                    else { raw.push_byte(esc) }
+                    i += 2
+                } else {
+                    raw.push_byte(src[i])
+                    i += 1
+                }
+            }
+            if i < src.len() { i += 1 }
+            let rv = std.bytes.Bytes.into_vec(move raw)
+            out.push_str("ks")
+            out.push_u64(rv.len())
+            out.push_byte(58)
+            for rb in rv {
+                out.push_byte(rb)
+            }
+            continue
+        }
+        // Raw whitespace skipped outside ks"..."
+        if is_ws(b) {
+            i += 1
+            continue
+        }
+        // %reg reference
+        if b == 37 {
+            let st = i + 1
+            let en = st
+            while en < src.len() && is_ident(src[en]) { en += 1 }
+            let key = src[st..en]
+            let idx = find_name(reg_names, key)
+            if idx < 0 {
+                let ks = slice_to_str(key) catch { _ => "?" }
+                std.sys.Stdio.eprintln("air_asm:${line_no}: undefined reg %${ks}")
+                return false
+            }
+            out.push_u64(reg_ids[idx.to_u64()])
+            i = en
+            continue
+        }
+        // @blk reference
+        if b == 64 {
+            let st = i + 1
+            let en = st
+            while en < src.len() && is_ident(src[en]) { en += 1 }
+            let key = src[st..en]
+            let idx = find_name(blk_names, key)
+            if idx < 0 {
+                let ks = slice_to_str(key) catch { _ => "?" }
+                std.sys.Stdio.eprintln("air_asm:${line_no}: undefined block @${ks}")
+                return false
+            }
+            out.push_u64(blk_ids[idx.to_u64()])
+            i = en
+            continue
+        }
+        // ^fn reference
+        if b == 94 {
+            let st = i + 1
+            let en = st
+            while en < src.len() && is_ident(src[en]) { en += 1 }
+            let key = src[st..en]
+            let idx = find_name(fn_names, key)
+            if idx < 0 {
+                let ks = slice_to_str(key) catch { _ => "?" }
+                std.sys.Stdio.eprintln("air_asm:${line_no}: undefined fn ^${ks}")
+                return false
+            }
+            out.push_u64(fn_ids[idx.to_u64()])
+            i = en
+            continue
+        }
+        out.push_byte(b)
+        i += 1
+    }
+    true
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("usage: air_asm <input.airs> <output.air>")
+            return 2
+        }
+        let src_vec = std.sys.Fs.read(args[0])?
+        let src = src_vec.view_of()
+
+        // Split lines once
+        let l0: Vec<u64> = []
+        let l1: Vec<u64> = []
+        let p: u64 = 0
+        while p < src.len() {
+            let e = p
+            while e < src.len() && src[e] != 10 { e += 1 }
+            l0.push(p)
+            l1.push(e)
+            p = e + 1
+        }
+
+        // Pass 1: collect global function names
+        let fn_names: Vec<str> = []
+        let fn_ids: Vec<u64> = []
+        let fn_count: u64 = 0
+        for li in 0..l0.len() {
+            let line = trim_bytes(src[l0[li]..l1[li]])
+            if starts_with_str(line, "fn ") {
+                let rest = trim_bytes(line[3..line.len()])
+                // optional name: fn @name <sig>
+                if rest.len() > 0 && rest[0] == 94 {
+                    let st: u64 = 1
+                    let en = st
+                    while en < rest.len() && is_ident(rest[en]) { en += 1 }
+                    let nm = slice_to_str(rest[st..en])?
+                    fn_names.push(nm)
+                    fn_ids.push(fn_count)
+                }
+                fn_count += 1
+            }
+        }
+
+        let out = std.bytes.Bytes.with_capacity(src.len() + 64)
+        out.push_str("A1")
+
+        let li: u64 = 0
+        let first_fn = true
+        while li < l0.len() {
+            let line = trim_bytes(src[l0[li]..l1[li]])
+            if line.len() == 0 || line[0] == 35 {
+                li += 1
+                continue
+            }
+            if !starts_with_str(line, "fn ") {
+                std.sys.Stdio.eprintln("air_asm:${li + 1}: expected 'fn ...'")
+                return 1
+            }
+            let rest = trim_bytes(line[3..line.len()])
+            if rest.len() > 0 && rest[0] == 94 {
+                let en: u64 = 1
+                while en < rest.len() && is_ident(rest[en]) { en += 1 }
+                rest = trim_bytes(rest[en..rest.len()])
+            }
+            if !first_fn { out.push_byte(36) }
+            first_fn = false
+            out.push_byte(70)
+            for b in rest {
+                if !is_ws(b) { out.push_byte(b) }
+            }
+            out.push_byte(58)
+
+            // Find end of this function (next `fn ` or EOF)
+            let fend = li + 1
+            while fend < l0.len() {
+                let nl = trim_bytes(src[l0[fend]..l1[fend]])
+                if starts_with_str(nl, "fn ") { break }
+                fend += 1
+            }
+
+            // Pass 2a: collect block labels in this function
+            let blk_names: Vec<str> = []
+            let blk_ids: Vec<u64> = []
+            let blk_count: u64 = 0
+            for j in (li + 1)..fend {
+                let bl = trim_bytes(src[l0[j]..l1[j]])
+                if starts_with_str(bl, "blk ") {
+                    let brest = trim_bytes(bl[4..bl.len()])
+                    if brest.len() > 0 && brest[0] == 64 {
+                        let en: u64 = 1
+                        while en < brest.len() && is_ident(brest[en]) { en += 1 }
+                        blk_names.push(slice_to_str(brest[1..en])?)
+                        blk_ids.push(blk_count)
+                    }
+                    blk_count += 1
+                }
+            }
+
+            // Pass 2b: emit blocks and allocate register IDs
+            let reg_names: Vec<str> = []
+            let reg_ids: Vec<u64> = []
+            let next_reg: u64 = 0
+            let first_blk = true
+            let first_inst = true
+            for j in (li + 1)..fend {
+                let il = trim_bytes(src[l0[j]..l1[j]])
+                if il.len() == 0 || il[0] == 35 { continue }
+                if starts_with_str(il, "blk ") {
+                    let brest = trim_bytes(il[4..il.len()])
+                    if brest.len() > 0 && brest[0] == 64 {
+                        let en: u64 = 1
+                        while en < brest.len() && is_ident(brest[en]) { en += 1 }
+                        brest = trim_bytes(brest[en..brest.len()])
+                    }
+                    if !first_blk { out.push_byte(124) }
+                    first_blk = false
+                    out.push_byte(66)
+                    // Parse optional params: %a:i %b:p ...
+                    let bp: u64 = 0
+                    while bp < brest.len() {
+                        while bp < brest.len() && is_ws(brest[bp]) { bp += 1 }
+                        if bp >= brest.len() { break }
+                        if brest[bp] == 37 {
+                            let st = bp + 1
+                            let en = st
+                            while en < brest.len() && is_ident(brest[en]) { en += 1 }
+                            reg_names.push(slice_to_str(brest[st..en])?)
+                            reg_ids.push(next_reg)
+                            next_reg += 1
+                            bp = en
+                            if bp < brest.len() && brest[bp] == 58 { bp += 1 }
+                            if bp < brest.len() {
+                                out.push_byte(brest[bp])
+                                bp += 1
+                            }
+                        } else {
+                            bp += 1
+                        }
+                    }
+                    out.push_byte(58)
+                    first_inst = true
+                    continue
+                }
+                if !first_inst { out.push_byte(59) }
+                first_inst = false
+                // let %x = <expr>
+                if starts_with_str(il, "let ") {
+                    let lr = trim_bytes(il[4..il.len()])
+                    if lr.len() > 0 && lr[0] == 37 {
+                        let st: u64 = 1
+                        let en = st
+                        while en < lr.len() && is_ident(lr[en]) { en += 1 }
+                        let nm = slice_to_str(lr[st..en])?
+                        let eq = en
+                        while eq < lr.len() && lr[eq] != 61 { eq += 1 }
+                        let rhs = trim_bytes(lr[(eq + 1)..lr.len()])
+                        let ok = emit_subst(rhs, reg_names, reg_ids, blk_names, blk_ids, fn_names, fn_ids, j + 1, mut out)
+                        if !ok { return 1 }
+                        reg_names.push(nm)
+                        reg_ids.push(next_reg)
+                        next_reg += 1
+                    } else {
+                        std.sys.Stdio.eprintln("air_asm:${j + 1}: expected 'let %name = <op>'")
+                        return 1
+                    }
+                } else {
+                    let ok = emit_subst(il, reg_names, reg_ids, blk_names, blk_ids, fn_names, fn_ids, j + 1, mut out)
+                    if !ok { return 1 }
+                    // Value-producing ops emitted without `let %name =` still allocate the next reg ID
+                    if il.len() > 0 && (il[0] == 89 || il[0] == 99) {
+                        next_reg += 1
+                    }
+                }
+            }
+            li = fend
+        }
+
+        let res = std.bytes.Bytes.into_vec(move out)
+        let nbytes = res.len()
+        std.sys.Fs.write(args[1], res)?
+        std.sys.Stdio.write_out("ok:${args[1]} (${nbytes} B)\n")?
+        0
+    }
+}

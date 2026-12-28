@@ -14,6 +14,7 @@ pub enum TypeTag {
     F32,
     V4I64,
     V4F64,
+    V8F32,
 }
 
 @derive(Copy, Eq)
@@ -80,6 +81,7 @@ pub fn type_from_byte(b: u8) -> Option<TypeTag> {
         101 => .Some(TypeTag.F32),   // e
         87  => .Some(TypeTag.V4I64), // W
         68  => .Some(TypeTag.V4F64), // D
+        86  => .Some(TypeTag.V8F32), // V
         _ => .None,
     }
 }
@@ -98,6 +100,7 @@ pub fn type_to_char(t: TypeTag) -> str {
         TypeTag.F32 => "e",
         TypeTag.V4I64 => "W",
         TypeTag.V4F64 => "D",
+        TypeTag.V8F32 => "V",
     }
 }
 

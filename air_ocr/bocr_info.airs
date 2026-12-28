@@ -1,0 +1,144 @@
+# Air OCR — Stage 1: .bocr binary archive loader & verifier (pure Air)
+# Reads BDET / BPR4 / BREC weight archives directly via Y1/Y2/Y4/Y25 (zero deps, zero Python, zero FFI).
+
+fn ^main i
+  blk @entry
+    let %c0 = ki0
+    let %c1 = ki1
+    let %a1 = Y7(%c1)
+    let %np = kp0
+    let %no_arg = E%a1, %np
+    T-%no_arg ? @usage() : @open()
+  blk @usage
+    let %u = ks"usage: air_bocr <model.bocr>\n"
+    let %ul = ki29
+    Y10(%u, %ul)
+    R%c1
+  blk @open
+    let %mode = ks"rb"
+    let %fp = Y1(%a1, %mode)
+    let %bad = E%fp, %np
+    T-%bad ? @err_open() : @read()
+  blk @err_open
+    let %em = ks"error: cannot open .bocr file\n"
+    let %el = ki31
+    Y10(%em, %el)
+    R%c1
+  blk @read
+    let %cap = ki16777216
+    let %buf = Y0(%cap)
+    let %nread = Y2(%buf, %cap, %fp)
+    Y4(%fp)
+    let %c12 = ki12
+    let %short = L%nread, %c12
+    T-%short ? @err_fmt() : @hdr()
+  blk @err_fmt
+    let %ef = ks"error: invalid or truncated .bocr\n"
+    let %efl = ki34
+    Y10(%ef, %efl)
+    Y8(%buf)
+    R%c1
+  blk @hdr
+    let %c4 = ki4
+    let %c8 = ki8
+    let %ver_u = Y25(%buf, %c4)
+    let %ver = Ci%ver_u
+    let %cnt_u = Y25(%buf, %c8)
+    let %cnt = Ci%cnt_u
+    let %s_m = ks"magic="
+    let %l_m = ki6
+    Y9(%s_m, %l_m)
+    Y9(%buf, %c4)
+    let %s_v = ks" version="
+    let %l_v = ki9
+    Y9(%s_v, %l_v)
+    x^print_i64(%ver)
+    let %s_t = ks" tensors="
+    let %l_t = ki9
+    Y9(%s_t, %l_t)
+    x^print_i64(%cnt)
+    J@loop(%c0, %c12, %c0)
+  blk @loop %i:i %pos:i %tot:i
+    let %more = L%i, %cnt
+    T+%more ? @chk_rank() : @done()
+  blk @chk_rank
+    let %p4 = !a%pos, %c4
+    let %bad_r = G%p4, %nread
+    T-%bad_r ? @err_fmt() : @read_t()
+  blk @read_t
+    let %rank_u = Y25(%buf, %pos)
+    let %rank = Ci%rank_u
+    let %sh_bytes = !m%rank, %c4
+    let %pos_dlen = !a%p4, %sh_bytes
+    let %pos_data = !a%pos_dlen, %c4
+    let %bad_h = G%pos_data, %nread
+    T-%bad_h ? @err_fmt() : @skip_d()
+  blk @skip_d
+    let %dlen_u = Y25(%buf, %pos_dlen)
+    let %dlen = Ci%dlen_u
+    let %d_bytes = !m%dlen, %c4
+    let %npos = !a%pos_data, %d_bytes
+    let %bad_d = G%npos, %nread
+    T-%bad_d ? @err_fmt() : @step()
+  blk @step
+    let %ni = !a%i, %c1
+    let %ntot = !a%tot, %dlen
+    J@loop(%ni, %npos, %ntot)
+  blk @done
+    let %s_f = ks" floats="
+    let %l_f = ki8
+    Y9(%s_f, %l_f)
+    x^print_i64(%tot)
+    let %s_b = ks" bytes="
+    let %l_b = ki7
+    Y9(%s_b, %l_b)
+    x^print_i64(%nread)
+    let %s_ok = ks" consumed="
+    let %l_ok = ki10
+    Y9(%s_ok, %l_ok)
+    x^print_i64(%pos)
+    let %s_nl = ks"\n"
+    let %l_nl = ki1
+    Y9(%s_nl, %l_nl)
+    Y8(%buf)
+    R%c0
+
+fn ^print_i64 vi
+  blk @entry %x:i
+    let %cap = ki32
+    let %buf = Y0(%cap)
+    let %z = ki0
+    let %is_z = E%x, %z
+    T%is_z ? @zero() : @nz()
+  blk @zero
+    let %c48 = ki48
+    p%buf, %z, %c48
+    let %one = ki1
+    Y9(%buf, %one)
+    Y8(%buf)
+    R
+  blk @nz
+    let %k31 = ki31
+    J@loop(%x, %k31)
+  blk @loop %v:i %pos:i
+    let %gt = G%v, %z
+    T+%gt ? @step() : @emit()
+  blk @step
+    let %ten = ki10
+    let %rem = r%v, %ten
+    let %nv = d%v, %ten
+    let %z48 = ki48
+    let %ch = !a%rem, %z48
+    p%buf, %pos, %ch
+    let %m1 = ki1
+    let %npos = !s%pos, %m1
+    J@loop(%nv, %npos)
+  blk @emit
+    let %one2 = ki1
+    let %start = !a%pos, %one2
+    let %ptr = z%buf, %start
+    let %k31b = ki31
+    let %len = !s%k31b, %pos
+    Y9(%ptr, %len)
+    Y8(%buf)
+    R

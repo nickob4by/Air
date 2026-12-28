@@ -1,0 +1,231 @@
+# Air OCR — v8f32 (6x16 AVX2 FMA) GEMM benchmark vs v4f64 (15 ms baseline)
+# Runs 64x192x192 x20 using Y57/Y58/Y59/Y60/Y62 (zero C, zero FFI).
+
+fn ^main i
+  blk @entry
+    let %m = ki64
+    let %k = ki192
+    let %n = ki192
+    let %iters = ki20
+    let %z = ki0
+    let %one = ki1
+    let %four = ki4
+    let %mk = !m%m, %k
+    let %kn = !m%k, %n
+    let %mn = !m%m, %n
+    let %sa = !m%mk, %four
+    let %sb = !m%kn, %four
+    let %sc = !m%mn, %four
+    let %a = Y0(%sa)
+    let %b = Y0(%sb)
+    let %c = Y0(%sc)
+    let %e0 = ke0.0
+    let %ea = ke0.001
+    let %eb = ke0.002
+    x^fill_f32(%a, %mk, %ea)
+    x^fill_f32(%b, %kn, %eb)
+    let %t0 = Y38()
+    J@rep(%z, %e0)
+  blk @rep %it:i %chk:e
+    let %lt = L%it, %iters
+    T+%lt ? @body() : @done()
+  blk @body
+    let %s = c^gemm_6x16(%a, %b, %c, %m, %k, %n)
+    let %nchk = a%chk, %s
+    let %nit = !a%it, %one
+    J@rep(%nit, %nchk)
+  blk @done
+    let %t1 = Y38()
+    let %dt_ns = !s%t1, %t0
+    let %c1m = ki1000000
+    let %dt_ms = d%dt_ns, %c1m
+    let %ci = Ci%chk
+    let %s1 = ks"gemm_f32x8 6x16 64x192x192 x20 checksum="
+    let %l1 = ki41
+    Y9(%s1, %l1)
+    x^print_i64(%ci)
+    let %s2 = ks" time="
+    let %l2 = ki6
+    Y9(%s2, %l2)
+    x^print_i64(%dt_ms)
+    let %s3 = ks"ms\n"
+    let %l3 = ki3
+    Y9(%s3, %l3)
+    R%z
+
+fn ^fill_f32 vPie
+  blk @entry %p:p %len:i %scale:e
+    let %z = ki0
+    let %one = ki1
+    let %m63 = ki63
+    let %onee = ke1.0
+    J@loop(%z)
+  blk @loop %i:i
+    let %lt = L%i, %len
+    T+%lt ? @step() : @done()
+  blk @step
+    let %im = A%i, %m63
+    let %ime = Ce%im
+    let %v0 = a%ime, %onee
+    let %v = !m%v0, %scale
+    w%p, %i, %v
+    let %ni = !a%i, %one
+    J@loop(%ni)
+  blk @done
+    R
+
+fn ^gemm_6x16 ePPPiii
+  blk @entry %a:p %b:p %c:p %m:i %k:i %n:i
+    let %z = ki0
+    let %one = ki1
+    let %four = ki4
+    let %six = ki6
+    let %c16 = ki16
+    let %c32 = ki32
+    let %bstride = !m%n, %four
+    let %e0 = ke0.0
+    let %vz = Y57(%e0)
+    J@row(%z, %e0)
+  blk @row %i:i %sum:e
+    let %i6 = !a%i, %six
+    let %le = L%i6, %m
+    let %eq = E%i6, %m
+    let %ok = O%le, %eq
+    T+%ok ? @col_init() : @tail_row(%i, %sum)
+  blk @col_init
+    let %a0 = !m%i, %k
+    let %a1 = !a%a0, %k
+    let %a2 = !a%a1, %k
+    let %a3 = !a%a2, %k
+    let %a4 = !a%a3, %k
+    let %a5 = !a%a4, %k
+    let %c0 = !m%i, %n
+    J@col(%z, %sum)
+  blk @col %j:i %csum:e
+    let %clt = L%j, %n
+    T+%clt ? @dot_init() : @row_next()
+  blk @dot_init
+    J@dot(%z, %vz, %vz, %vz, %vz, %vz, %vz, %vz, %vz, %vz, %vz, %vz, %vz)
+  blk @dot %kk:i %u00:V %u01:V %u10:V %u11:V %u20:V %u21:V %u30:V %u31:V %u40:V %u41:V %u50:V %u51:V
+    let %klt = L%kk, %k
+    T+%klt ? @step() : @dot_done()
+  blk @step
+    let %kn = !m%kk, %n
+    let %bi = !a%kn, %j
+    let %bo0 = !m%bi, %four
+    let %bo1 = !a%bo0, %c32
+    let %vb0 = Y58(%b, %bo0)
+    let %vb1 = Y58(%b, %bo1)
+    let %ai0 = !a%a0, %kk
+    let %av0 = le%a, %ai0
+    let %va0 = Y57(%av0)
+    let %n00 = Y60(%va0, %vb0, %u00)
+    let %n01 = Y60(%va0, %vb1, %u01)
+    let %ai1 = !a%a1, %kk
+    let %av1 = le%a, %ai1
+    let %va1 = Y57(%av1)
+    let %n10 = Y60(%va1, %vb0, %u10)
+    let %n11 = Y60(%va1, %vb1, %u11)
+    let %ai2 = !a%a2, %kk
+    let %av2 = le%a, %ai2
+    let %va2 = Y57(%av2)
+    let %n20 = Y60(%va2, %vb0, %u20)
+    let %n21 = Y60(%va2, %vb1, %u21)
+    let %ai3 = !a%a3, %kk
+    let %av3 = le%a, %ai3
+    let %va3 = Y57(%av3)
+    let %n30 = Y60(%va3, %vb0, %u30)
+    let %n31 = Y60(%va3, %vb1, %u31)
+    let %ai4 = !a%a4, %kk
+    let %av4 = le%a, %ai4
+    let %va4 = Y57(%av4)
+    let %n40 = Y60(%va4, %vb0, %u40)
+    let %n41 = Y60(%va4, %vb1, %u41)
+    let %ai5 = !a%a5, %kk
+    let %av5 = le%a, %ai5
+    let %va5 = Y57(%av5)
+    let %n50 = Y60(%va5, %vb0, %u50)
+    let %n51 = Y60(%va5, %vb1, %u51)
+    let %nkk = !a%kk, %one
+    J@dot(%nkk, %n00, %n01, %n10, %n11, %n20, %n21, %n30, %n31, %n40, %n41, %n50, %n51)
+  blk @dot_done
+    let %d00 = !a%c0, %j
+    let %db0 = !m%d00, %four
+    let %db0b = !a%db0, %c32
+    let %db1 = !a%db0, %bstride
+    let %db1b = !a%db1, %c32
+    let %db2 = !a%db1, %bstride
+    let %db2b = !a%db2, %c32
+    let %db3 = !a%db2, %bstride
+    let %db3b = !a%db3, %c32
+    let %db4 = !a%db3, %bstride
+    let %db4b = !a%db4, %c32
+    let %db5 = !a%db4, %bstride
+    let %db5b = !a%db5, %c32
+    Y59(%c, %db0, %u00)
+    Y59(%c, %db0b, %u01)
+    Y59(%c, %db1, %u10)
+    Y59(%c, %db1b, %u11)
+    Y59(%c, %db2, %u20)
+    Y59(%c, %db2b, %u21)
+    Y59(%c, %db3, %u30)
+    Y59(%c, %db3b, %u31)
+    Y59(%c, %db4, %u40)
+    Y59(%c, %db4b, %u41)
+    Y59(%c, %db5, %u50)
+    Y59(%c, %db5b, %u51)
+    let %h0 = Y62(%u00)
+    let %h1 = Y62(%u01)
+    let %h2 = Y62(%u10)
+    let %h3 = Y62(%u11)
+    let %hs0 = !a%h0, %h1
+    let %hs1 = !a%h2, %h3
+    let %hs = !a%hs0, %hs1
+    let %ncsum = !a%csum, %hs
+    let %nj = !a%j, %c16
+    J@col(%nj, %ncsum)
+  blk @row_next
+    let %ni = !a%i, %six
+    J@row(%ni, %csum)
+  blk @tail_row %ti:i %tsum:e
+    R%tsum
+
+fn ^print_i64 vi
+  blk @entry %x:i
+    let %cap = ki32
+    let %buf = Y0(%cap)
+    let %z = ki0
+    let %is_z = E%x, %z
+    T%is_z ? @zero() : @nz()
+  blk @zero
+    let %c48 = ki48
+    p%buf, %z, %c48
+    let %one = ki1
+    Y9(%buf, %one)
+    Y8(%buf)
+    R
+  blk @nz
+    let %k31 = ki31
+    J@loop(%x, %k31)
+  blk @loop %v:i %pos:i
+    let %gt = G%v, %z
+    T+%gt ? @step() : @emit()
+  blk @step
+    let %ten = ki10
+    let %rem = r%v, %ten
+    let %nv = d%v, %ten
+    let %z48 = ki48
+    let %ch = !a%rem, %z48
+    p%buf, %pos, %ch
+    let %m1 = ki1
+    let %npos = !s%pos, %m1
+    J@loop(%nv, %npos)
+  blk @emit
+    let %one2 = ki1
+    let %start = !a%pos, %one2
+    let %ptr = z%buf, %start
+    let %k31b = ki31
+    let %len = !s%k31b, %pos
+    Y9(%ptr, %len)
+    Y8(%buf)
+    R
