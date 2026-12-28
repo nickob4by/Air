@@ -4165,7 +4165,15 @@ fn ^f25 vpppppppppp
     let %r324 = li%r3,%r323
     let %r325 = ki58
     let %r326 = L%r125,%r325
-    T%r326?@b156():@b157()
+    T%r326?@b156():@b154_ext()
+  blk @b154_ext
+    let %y70_l = ki69
+    let %y81_h = ki82
+    let %y_gt69 = G%r125,%y70_l
+    T%y_gt69?@b154_ext2():@b157()
+  blk @b154_ext2
+    let %y_lt82 = L%r125,%y81_h
+    T%y_lt82?@b156():@b157()
   blk @b155
     let %r327 = E%r119,%r26
     T%r327?@b195():@b196()
@@ -4291,7 +4299,19 @@ fn ^f25 vpppppppppp
   blk @b194
     let %r369 = ki39
     let %r370 = E%r125,%r369
-    T%r370?@b163():@b169()
+    T%r370?@b163():@b194_y70()
+  blk @b194_y70
+    let %y70_c = ki69
+    let %y79_c = ki80
+    let %y_g69 = G%r125,%y70_c
+    T%y_g69?@b194_y70b():@b169()
+  blk @b194_y70b
+    let %y_l80 = L%r125,%y79_c
+    T%y_l80?@b165():@b194_y80()
+  blk @b194_y80
+    let %y80_c = ki80
+    let %y_is80 = E%r125,%y80_c
+    T%y_is80?@b164():@b169()
   blk @b195
     let %r371 = L%r125,%r98
     T%r371?@b197():@b21()
@@ -4517,7 +4537,15 @@ fn ^f26 vppppp
   blk @b33
     let %r80 = ki37
     let %r81 = E%r57,%r80
-    T%r81?@b14():@b34()
+    T%r81?@b14():@b33_y80()
+  blk @b33_y80
+    let %p_y80 = ki80
+    let %p_y81 = ki81
+    let %p_is80 = E%r57,%p_y80
+    T%p_is80?@b14():@b33_y81()
+  blk @b33_y81
+    let %p_is81 = E%r57,%p_y81
+    T%p_is81?@b14():@b34()
   blk @b34
     J@b13()
   blk @b35
@@ -4630,6 +4658,9 @@ fn ^f27 vpp
     let %r34 = ks"declare <4 x double> @llvm.fma.v4f64(<4 x double>, <4 x double>, <4 x double>) nounwind memory(none)\n"
     let %r35 = ki101
     x^f6(%r0,%r1,%r34,%r2,%r35)
+    let %s_libm = ks"declare double @floor(double) nounwind memory(none)\ndeclare double @ceil(double) nounwind memory(none)\ndeclare double @round(double) nounwind memory(none)\ndeclare double @sin(double) nounwind memory(none)\ndeclare double @cos(double) nounwind memory(none)\ndeclare double @atan2(double, double) nounwind memory(none)\ndeclare double @pow(double, double) nounwind memory(none)\ndeclare double @exp(double) nounwind memory(none)\ndeclare double @log(double) nounwind memory(none)\ndeclare double @fabs(double) nounwind memory(none)\n"
+    let %l_libm = ki524
+    x^f6(%r0,%r1,%s_libm,%r2,%l_libm)
     let %r36 = ks"declare ptr @fopen(ptr, ptr) nounwind\n"
     let %r37 = ki38
     x^f6(%r0,%r1,%r36,%r2,%r37)
@@ -8332,7 +8363,7 @@ fn ^f29 vpppppppppppppppp
   blk @b631
     let %r987 = ki52
     let %r988 = E%r344,%r987
-    T%r988?@b632():@b606()
+    T%r988?@b632():@b633()
   blk @b632
     x^f6(%r15,%r1,%r50,%r16,%r34)
     x^f12(%r15,%r1,%r342)
@@ -8341,6 +8372,224 @@ fn ^f29 vpppppppppppppppp
     x^f6(%r15,%r1,%r989,%r16,%r990)
     x^f12(%r15,%r1,%r789)
     x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b633
+    let %yk_70 = ki70
+    let %yk_e70 = E%r344,%yk_70
+    T%yk_e70?@b633_70():@b634()
+  blk @b633_70
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_70 = ks" = call double @floor(double "
+    let %yl_70 = ki29
+    x^f6(%r15,%r1,%ys_70,%r16,%yl_70)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b634
+    let %yk_71 = ki71
+    let %yk_e71 = E%r344,%yk_71
+    T%yk_e71?@b634_71():@b635()
+  blk @b634_71
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_71 = ks" = call double @ceil(double "
+    let %yl_71 = ki28
+    x^f6(%r15,%r1,%ys_71,%r16,%yl_71)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b635
+    let %yk_72 = ki72
+    let %yk_e72 = E%r344,%yk_72
+    T%yk_e72?@b635_72():@b636()
+  blk @b635_72
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_72 = ks" = call double @round(double "
+    let %yl_72 = ki29
+    x^f6(%r15,%r1,%ys_72,%r16,%yl_72)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b636
+    let %yk_73 = ki73
+    let %yk_e73 = E%r344,%yk_73
+    T%yk_e73?@b636_73():@b637()
+  blk @b636_73
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_73 = ks" = call double @sin(double "
+    let %yl_73 = ki27
+    x^f6(%r15,%r1,%ys_73,%r16,%yl_73)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b637
+    let %yk_74 = ki74
+    let %yk_e74 = E%r344,%yk_74
+    T%yk_e74?@b637_74():@b638()
+  blk @b637_74
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_74 = ks" = call double @cos(double "
+    let %yl_74 = ki27
+    x^f6(%r15,%r1,%ys_74,%r16,%yl_74)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b638
+    let %yk_75 = ki75
+    let %yk_e75 = E%r344,%yk_75
+    T%yk_e75?@b638_75():@b639()
+  blk @b638_75
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_75 = ks" = call double @atan2(double "
+    let %yl_75 = ki29
+    x^f6(%r15,%r1,%ys_75,%r16,%yl_75)
+    x^f12(%r15,%r1,%r789)
+    let %yd_75 = ks", double "
+    let %yld_75 = ki9
+    x^f6(%r15,%r1,%yd_75,%r16,%yld_75)
+    x^f12(%r15,%r1,%r791)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b639
+    let %yk_76 = ki76
+    let %yk_e76 = E%r344,%yk_76
+    T%yk_e76?@b639_76():@b640()
+  blk @b639_76
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_76 = ks" = call double @pow(double "
+    let %yl_76 = ki27
+    x^f6(%r15,%r1,%ys_76,%r16,%yl_76)
+    x^f12(%r15,%r1,%r789)
+    let %yd_76 = ks", double "
+    let %yld_76 = ki9
+    x^f6(%r15,%r1,%yd_76,%r16,%yld_76)
+    x^f12(%r15,%r1,%r791)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b640
+    let %yk_77 = ki77
+    let %yk_e77 = E%r344,%yk_77
+    T%yk_e77?@b640_77():@b641()
+  blk @b640_77
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_77 = ks" = call double @exp(double "
+    let %yl_77 = ki27
+    x^f6(%r15,%r1,%ys_77,%r16,%yl_77)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b641
+    let %yk_78 = ki78
+    let %yk_e78 = E%r344,%yk_78
+    T%yk_e78?@b641_78():@b642()
+  blk @b641_78
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_78 = ks" = call double @log(double "
+    let %yl_78 = ki27
+    x^f6(%r15,%r1,%ys_78,%r16,%yl_78)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b642
+    let %yk_79 = ki79
+    let %yk_e79 = E%r344,%yk_79
+    T%yk_e79?@b642_79():@b643()
+  blk @b642_79
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_79 = ks" = call double @fabs(double "
+    let %yl_79 = ki28
+    x^f6(%r15,%r1,%ys_79,%r16,%yl_79)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b643
+    let %yk_80 = ki80
+    let %yk_e80 = E%r344,%yk_80
+    T%yk_e80?@b643_80():@b644()
+  blk @b643_80
+    let %l16_t = li%r1,%r39
+    let %l16_t1 = !a%l16_t,%r31
+    w%r1,%r39,%l16_t1
+    let %l16_s1 = ks"  %t"
+    let %l16_l1 = ki4
+    x^f6(%r15,%r1,%l16_s1,%r16,%l16_l1)
+    x^f3(%r15,%r1,%l16_t)
+    let %l16_s2 = ks" = getelementptr inbounds i8, ptr "
+    let %l16_l2 = ki34
+    x^f6(%r15,%r1,%l16_s2,%r16,%l16_l2)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r63,%r16,%r40)
+    x^f12(%r15,%r1,%r791)
+    let %l16_s3 = ks"\n  %w"
+    let %l16_l3 = ki5
+    x^f6(%r15,%r1,%l16_s3,%r16,%l16_l3)
+    x^f3(%r15,%r1,%l16_t)
+    let %l16_s4 = ks" = load i16, ptr %t"
+    let %l16_l4 = ki19
+    x^f6(%r15,%r1,%l16_s4,%r16,%l16_l4)
+    x^f3(%r15,%r1,%l16_t)
+    let %l16_s5 = ks", align 1\n  "
+    let %l16_l5 = ki12
+    x^f6(%r15,%r1,%l16_s5,%r16,%l16_l5)
+    x^f12(%r15,%r1,%r342)
+    let %l16_s6 = ks" = zext i16 %w"
+    let %l16_l6 = ki14
+    x^f6(%r15,%r1,%l16_s6,%r16,%l16_l6)
+    x^f3(%r15,%r1,%l16_t)
+    let %l16_s7 = ks" to i64\n"
+    let %l16_l7 = ki8
+    x^f6(%r15,%r1,%l16_s7,%r16,%l16_l7)
+    J@b67()
+  blk @b644
+    let %yk_81 = ki81
+    let %yk_e81 = E%r344,%yk_81
+    T%yk_e81?@b644_81():@b606()
+  blk @b644_81
+    let %s16_t = li%r1,%r39
+    let %s16_t1 = !a%s16_t,%r31
+    w%r1,%r39,%s16_t1
+    let %s16_s1 = ks"  %t"
+    let %s16_l1 = ki4
+    x^f6(%r15,%r1,%s16_s1,%r16,%s16_l1)
+    x^f3(%r15,%r1,%s16_t)
+    let %s16_s2 = ks" = getelementptr inbounds i8, ptr "
+    let %s16_l2 = ki34
+    x^f6(%r15,%r1,%s16_s2,%r16,%s16_l2)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r63,%r16,%r40)
+    x^f12(%r15,%r1,%r791)
+    let %s16_s3 = ks"\n  %w"
+    let %s16_l3 = ki5
+    x^f6(%r15,%r1,%s16_s3,%r16,%s16_l3)
+    x^f3(%r15,%r1,%s16_t)
+    let %s16_s4 = ks" = trunc i64 "
+    let %s16_l4 = ki13
+    x^f6(%r15,%r1,%s16_s4,%r16,%s16_l4)
+    x^f12(%r15,%r1,%r793)
+    let %s16_s5 = ks" to i16\n  store i16 %w"
+    let %s16_l5 = ki22
+    x^f6(%r15,%r1,%s16_s5,%r16,%s16_l5)
+    x^f3(%r15,%r1,%s16_t)
+    let %s16_s6 = ks", ptr %t"
+    let %s16_l6 = ki8
+    x^f6(%r15,%r1,%s16_s6,%r16,%s16_l6)
+    x^f3(%r15,%r1,%s16_t)
+    let %s16_s7 = ks", align 1\n  "
+    let %s16_l7 = ki12
+    x^f6(%r15,%r1,%s16_s7,%r16,%s16_l7)
+    x^f12(%r15,%r1,%r342)
+    let %s16_s8 = ks" = add i64 0, 0\n"
+    let %s16_l8 = ki16
+    x^f6(%r15,%r1,%s16_s8,%r16,%s16_l8)
     J@b67()
 
 fn ^f30 ippii
