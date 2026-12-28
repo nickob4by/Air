@@ -245,7 +245,11 @@ fn ^main i
     let %pfd = Y11(%c8)
     let %_pf1 = Y27(%pfd,%c0,%fd)
     let %_pf2 = Y81(%pfd,%c4,%k_pollin)
-    let %k_max_it = ki10
+    let %argc = Y6()
+    let %is_st = G%argc,%c1
+    let %k_10 = ki10
+    let %k_inf = ki2000000000
+    let %k_max_it = Q%is_st,%k_10,%k_inf
     J@ev_loop(%c0,%init_len)
 
   blk @ev_loop %iters:i %dlen:i
@@ -310,6 +314,12 @@ fn ^main i
     J@ev_parse(%vn,%pdlen)
 
   blk @chk_key
+    let %itl = E%voi,%k_xtl
+    let %iop1 = E%vop,%c1
+    let %is_close = A%itl,%iop1
+    T-%is_close?@cleanup():@chk_key2()
+
+  blk @chk_key2
     let %ik = E%voi,%k_kbd
     let %k_evk = ki$EV_KEYBOARD_KEY
     let %ik3 = E%vop,%k_evk
@@ -328,6 +338,10 @@ fn ^main i
     T+%pressed?@key_down():@ev_parse(%vn,%pdlen)
 
   blk @key_down
+    let %is_esc = E%kci,%c1
+    T-%is_esc?@cleanup():@key_down2()
+
+  blk @key_down2
     let %k14 = ki14
     let %is_bs = E%kci,%k14
     T-%is_bs?@do_bs():@do_char()
