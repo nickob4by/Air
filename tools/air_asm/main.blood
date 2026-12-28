@@ -66,6 +66,105 @@ priv fn find_name(names: Vec<str>, target: [u8]) -> i64 {
     -1
 }
 
+priv fn str_eq(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a.byte(i) != b.byte(i) { return false }
+    }
+    true
+}
+
+priv fn dir_of(path: str) -> str {
+    let last: i64 = -1
+    for i in 0..path.len() {
+        if path.byte(i) == 47 { last = i.to_i64() }
+    }
+    if last < 0 { return "" }
+    let b = std.bytes.Bytes.with_capacity(last.to_u64() + 1)
+    for i in 0..(last.to_u64() + 1) {
+        b.push_byte(path.byte(i))
+    }
+    b.to_str() catch { _ => "" }
+}
+
+priv fn parse_signed_i64(s: [u8]) -> Option<i64> {
+    if s.len() == 0 { return .None }
+    let i: u64 = 0
+    let neg = false
+    if s[0] == 45 {
+        neg = true
+        i = 1
+    }
+    if i >= s.len() { return .None }
+    let acc: i64 = 0
+    while i < s.len() {
+        let b = s[i]
+        if b < 48 || b > 57 { return .None }
+        acc = acc * 10 + (b - 48).to_i64()
+        i += 1
+    }
+    if neg { .Some(0 - acc) } else { .Some(acc) }
+}
+
+priv fn expand_file(
+    path: str,
+    mut stack: Vec<str>,
+    mut out_lines: Vec<Vec<u8>>,
+    mut out_files: Vec<str>,
+    mut out_lnums: Vec<u64>,
+) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    for si in 0..stack.len() {
+        if str_eq(stack[si], path) {
+            std.sys.Stdio.eprintln("${path}:1: cyclic include")
+            return false
+        }
+    }
+    stack.push(path.clone())
+    let src_vec = std.sys.Fs.read(path)?
+    let src = src_vec.view_of()
+    let base_dir = dir_of(path)
+    let p: u64 = 0
+    let lno: u64 = 1
+    while p < src.len() {
+        let e = p
+        while e < src.len() && src[e] != 10 { e += 1 }
+        let raw = src[p..e]
+        let tr = trim_bytes(raw)
+        if starts_with_str(tr, "include ") {
+            let rest = trim_bytes(tr[8..tr.len()])
+            if rest.len() >= 2 && rest[0] == 34 && rest[rest.len() - 1] == 34 {
+                let rel = slice_to_str(rest[1..(rest.len() - 1)])?
+                let full = if base_dir.len() > 0 && (rel.len() == 0 || rel.byte(0) != 47) {
+                    "${base_dir}${rel}"
+                } else {
+                    rel
+                }
+                for si in 0..stack.len() {
+                    if str_eq(stack[si], full) {
+                        std.sys.Stdio.eprintln("${path}:${lno}: cyclic include \"${full}\"")
+                        return false
+                    }
+                }
+                let ok = expand_file(full, mut stack, mut out_lines, mut out_files, mut out_lnums)?
+                if !ok { return false }
+            } else {
+                std.sys.Stdio.eprintln("${path}:${lno}: expected include \"path.airs\"")
+                return false
+            }
+        } else {
+            let lv: Vec<u8> = []
+            for b in raw { lv.push(b) }
+            out_lines.push(lv)
+            out_files.push(path.clone())
+            out_lnums.push(lno)
+        }
+        p = e + 1
+        lno += 1
+    }
+    let _ = stack.pop() catch { _ => "" }
+    true
+}
+
 priv fn emit_subst(
     src: [u8],
     reg_names: Vec<str>,
@@ -74,6 +173,9 @@ priv fn emit_subst(
     blk_ids: Vec<u64>,
     fn_names: Vec<str>,
     fn_ids: Vec<u64>,
+    const_names: Vec<str>,
+    const_vals: Vec<i64>,
+    file_name: str,
     line_no: u64,
     mut out: std.bytes.Bytes,
 ) -> bool needs { std.sys.Stdio } {
@@ -123,7 +225,7 @@ priv fn emit_subst(
             let idx = find_name(reg_names, key)
             if idx < 0 {
                 let ks = slice_to_str(key) catch { _ => "?" }
-                std.sys.Stdio.eprintln("air_asm:${line_no}: undefined reg %${ks}")
+                std.sys.Stdio.eprintln("${file_name}:${line_no}: undefined reg %${ks}")
                 return false
             }
             out.push_u64(reg_ids[idx.to_u64()])
@@ -139,7 +241,7 @@ priv fn emit_subst(
             let idx = find_name(blk_names, key)
             if idx < 0 {
                 let ks = slice_to_str(key) catch { _ => "?" }
-                std.sys.Stdio.eprintln("air_asm:${line_no}: undefined block @${ks}")
+                std.sys.Stdio.eprintln("${file_name}:${line_no}: undefined block @${ks}")
                 return false
             }
             out.push_u64(blk_ids[idx.to_u64()])
@@ -155,10 +257,27 @@ priv fn emit_subst(
             let idx = find_name(fn_names, key)
             if idx < 0 {
                 let ks = slice_to_str(key) catch { _ => "?" }
-                std.sys.Stdio.eprintln("air_asm:${line_no}: undefined fn ^${ks}")
+                std.sys.Stdio.eprintln("${file_name}:${line_no}: undefined fn ^${ks}")
                 return false
             }
             out.push_u64(fn_ids[idx.to_u64()])
+            i = en
+            continue
+        }
+        // $const reference
+        if b == 36 {
+            let st = i + 1
+            let en = st
+            while en < src.len() && is_ident(src[en]) { en += 1 }
+            let key = src[st..en]
+            let idx = find_name(const_names, key)
+            if idx < 0 {
+                let ks = slice_to_str(key) catch { _ => "?" }
+                std.sys.Stdio.eprintln("${file_name}:${line_no}: undefined const ${ks}")
+                return false
+            }
+            let cv = const_vals[idx.to_u64()]
+            out.push_str("${cv}")
             i = en
             continue
         }
@@ -175,27 +294,45 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError,
             std.sys.Stdio.eprintln("usage: air_asm <input.airs> <output.air>")
             return 2
         }
-        let src_vec = std.sys.Fs.read(args[0])?
-        let src = src_vec.view_of()
+        let lines: Vec<Vec<u8>> = []
+        let line_files: Vec<str> = []
+        let line_nums: Vec<u64> = []
+        let inc_stack: Vec<str> = []
+        let exp_ok = expand_file(args[0], mut inc_stack, mut lines, mut line_files, mut line_nums)?
+        if !exp_ok { return 1 }
 
-        // Split lines once
-        let l0: Vec<u64> = []
-        let l1: Vec<u64> = []
-        let p: u64 = 0
-        while p < src.len() {
-            let e = p
-            while e < src.len() && src[e] != 10 { e += 1 }
-            l0.push(p)
-            l1.push(e)
-            p = e + 1
-        }
-
-        // Pass 1: collect global function names
+        // Pass 1: collect global consts and function names
+        let const_names: Vec<str> = []
+        let const_vals: Vec<i64> = []
         let fn_names: Vec<str> = []
         let fn_ids: Vec<u64> = []
         let fn_count: u64 = 0
-        for li in 0..l0.len() {
-            let line = trim_bytes(src[l0[li]..l1[li]])
+        for li in 0..lines.len() {
+            let line = trim_bytes(lines[li].view_of())
+            if starts_with_str(line, "const ") {
+                let rest = trim_bytes(line[6..line.len()])
+                let en: u64 = 0
+                while en < rest.len() && is_ident(rest[en]) { en += 1 }
+                if en == 0 {
+                    std.sys.Stdio.eprintln("${line_files[li]}:${line_nums[li]}: expected const NAME = <int>")
+                    return 1
+                }
+                let nm = slice_to_str(rest[0..en])?
+                let eq = en
+                while eq < rest.len() && rest[eq] != 61 { eq += 1 }
+                if eq >= rest.len() {
+                    std.sys.Stdio.eprintln("${line_files[li]}:${line_nums[li]}: expected '=' in const")
+                    return 1
+                }
+                let vbytes = trim_bytes(rest[(eq + 1)..rest.len()])
+                let .Some(cv) = parse_signed_i64(vbytes) else {
+                    std.sys.Stdio.eprintln("${line_files[li]}:${line_nums[li]}: expected integer value in const")
+                    return 1
+                }
+                const_names.push(nm)
+                const_vals.push(cv)
+                continue
+            }
             if starts_with_str(line, "fn ") {
                 let rest = trim_bytes(line[3..line.len()])
                 // optional name: fn @name <sig>
@@ -211,19 +348,19 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError,
             }
         }
 
-        let out = std.bytes.Bytes.with_capacity(src.len() + 64)
+        let out = std.bytes.Bytes.with_capacity(lines.len() * 16 + 64)
         out.push_str("A1")
 
         let li: u64 = 0
         let first_fn = true
-        while li < l0.len() {
-            let line = trim_bytes(src[l0[li]..l1[li]])
-            if line.len() == 0 || line[0] == 35 {
+        while li < lines.len() {
+            let line = trim_bytes(lines[li].view_of())
+            if line.len() == 0 || line[0] == 35 || starts_with_str(line, "const ") {
                 li += 1
                 continue
             }
             if !starts_with_str(line, "fn ") {
-                std.sys.Stdio.eprintln("air_asm:${li + 1}: expected 'fn ...'")
+                std.sys.Stdio.eprintln("${line_files[li]}:${line_nums[li]}: expected 'fn ...'")
                 return 1
             }
             let rest = trim_bytes(line[3..line.len()])
@@ -240,11 +377,11 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError,
             }
             out.push_byte(58)
 
-            // Find end of this function (next `fn ` or EOF)
+            // Find end of this function (next `fn ` or `const ` or EOF)
             let fend = li + 1
-            while fend < l0.len() {
-                let nl = trim_bytes(src[l0[fend]..l1[fend]])
-                if starts_with_str(nl, "fn ") { break }
+            while fend < lines.len() {
+                let nl = trim_bytes(lines[fend].view_of())
+                if starts_with_str(nl, "fn ") || starts_with_str(nl, "const ") { break }
                 fend += 1
             }
 
@@ -253,7 +390,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError,
             let blk_ids: Vec<u64> = []
             let blk_count: u64 = 0
             for j in (li + 1)..fend {
-                let bl = trim_bytes(src[l0[j]..l1[j]])
+                let bl = trim_bytes(lines[j].view_of())
                 if starts_with_str(bl, "blk ") {
                     let brest = trim_bytes(bl[4..bl.len()])
                     if brest.len() > 0 && brest[0] == 64 {
@@ -273,7 +410,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError,
             let first_blk = true
             let first_inst = true
             for j in (li + 1)..fend {
-                let il = trim_bytes(src[l0[j]..l1[j]])
+                let il = trim_bytes(lines[j].view_of())
                 if il.len() == 0 || il[0] == 35 { continue }
                 if starts_with_str(il, "blk ") {
                     let brest = trim_bytes(il[4..il.len()])
@@ -324,17 +461,17 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError,
                         let eq = en
                         while eq < lr.len() && lr[eq] != 61 { eq += 1 }
                         let rhs = trim_bytes(lr[(eq + 1)..lr.len()])
-                        let ok = emit_subst(rhs, reg_names, reg_ids, blk_names, blk_ids, fn_names, fn_ids, j + 1, mut out)
+                        let ok = emit_subst(rhs, reg_names, reg_ids, blk_names, blk_ids, fn_names, fn_ids, const_names, const_vals, line_files[j], line_nums[j], mut out)
                         if !ok { return 1 }
                         reg_names.push(nm)
                         reg_ids.push(next_reg)
                         next_reg += 1
                     } else {
-                        std.sys.Stdio.eprintln("air_asm:${j + 1}: expected 'let %name = <op>'")
+                        std.sys.Stdio.eprintln("${line_files[j]}:${line_nums[j]}: expected 'let %name = <op>'")
                         return 1
                     }
                 } else {
-                    let ok = emit_subst(il, reg_names, reg_ids, blk_names, blk_ids, fn_names, fn_ids, j + 1, mut out)
+                    let ok = emit_subst(il, reg_names, reg_ids, blk_names, blk_ids, fn_names, fn_ids, const_names, const_vals, line_files[j], line_nums[j], mut out)
                     if !ok { return 1 }
                     // Value-producing ops emitted without `let %name =` still allocate the next reg ID
                     if il.len() > 0 && (il[0] == 89 || il[0] == 99) {
