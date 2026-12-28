@@ -164,7 +164,7 @@ priv fn parse_arg_list(mut c: Cursor, mut out: Module) -> (u32, u32) fails { Air
     (start, count)
 }
 
-priv fn make_inst(op: OpKind, ty: TypeTag, flags: u8, dst: u32, a: u32, b: u32, c: u32, arg_start: u32, arg_len: u32, alt_start: u32, alt_len: u32) -> Inst {
+priv fn make_inst(op: OpKind, ty: TypeTag, flags: u8, dst: u32, a: u32, b: u32, c: u32, arg_start: u32, arg_len: u32, alt_start: u32, alt_len: u32, pos: u32) -> Inst {
     Inst {
         op: op,
         ty: ty,
@@ -177,6 +177,7 @@ priv fn make_inst(op: OpKind, ty: TypeTag, flags: u8, dst: u32, a: u32, b: u32, 
         arg_len: arg_len,
         alt_start: alt_start,
         alt_len: alt_len,
+        pos: pos,
     }
 }
 
@@ -234,6 +235,7 @@ priv fn parse_type_list(mut c: Cursor, mut out: Vec<TypeTag>, stop: u8, allow_vo
 }
 
 priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: TypeTag) fails { AirError } {
+    let blk_pos = c.pos.to_u32()
     expect(mut c, 66)?
     let (param_start, param_len) = parse_type_list(mut c, mut out.blk_params, 58, false)?
     expect(mut c, 58)?
@@ -266,7 +268,7 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
                     let idx = out.str_starts.len().to_u32()
                     out.str_starts.push(start)
                     out.str_lens.push(slen.to_u32())
-                    out.insts.push(make_inst(OpKind.ConstS, TypeTag.Ptr, 0, next_reg, idx, 0, 0, 0, 0, 0, 0))
+                    out.insts.push(make_inst(OpKind.ConstS, TypeTag.Ptr, 0, next_reg, idx, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
                     next_reg += 1
                 } else {
                 let .Some(t) = type_from_byte(t_b) else {
@@ -277,21 +279,21 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
                         let v = parse_i64(mut c)?
                         let idx = out.i64s.len().to_u32()
                         out.i64s.push(v)
-                        out.insts.push(make_inst(OpKind.ConstI, TypeTag.I64, 0, next_reg, idx, 0, 0, 0, 0, 0, 0))
+                        out.insts.push(make_inst(OpKind.ConstI, TypeTag.I64, 0, next_reg, idx, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
                         next_reg += 1
                     },
                     TypeTag.U64 => {
                         let v = parse_u64(mut c)?
                         let idx = out.u64s.len().to_u32()
                         out.u64s.push(v)
-                        out.insts.push(make_inst(OpKind.ConstU, TypeTag.U64, 0, next_reg, idx, 0, 0, 0, 0, 0, 0))
+                        out.insts.push(make_inst(OpKind.ConstU, TypeTag.U64, 0, next_reg, idx, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
                         next_reg += 1
                     },
                     TypeTag.F64 => {
                         let v = parse_f64(mut c)?
                         let idx = out.f64s.len().to_u32()
                         out.f64s.push(v)
-                        out.insts.push(make_inst(OpKind.ConstF, TypeTag.F64, 0, next_reg, idx, 0, 0, 0, 0, 0, 0))
+                        out.insts.push(make_inst(OpKind.ConstF, TypeTag.F64, 0, next_reg, idx, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
                         next_reg += 1
                     },
                     TypeTag.Bool => {
@@ -304,12 +306,43 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
                         } else {
                             fail AirError { code: 9, at: qb_at }
                         }
-                        out.insts.push(make_inst(OpKind.ConstQ, TypeTag.Bool, 0, next_reg, val, 0, 0, 0, 0, 0, 0))
+                        out.insts.push(make_inst(OpKind.ConstQ, TypeTag.Bool, 0, next_reg, val, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
                         next_reg += 1
                     },
                     TypeTag.Ptr => {
                         expect(mut c, 48)?
-                        out.insts.push(make_inst(OpKind.ConstNull, TypeTag.Ptr, 0, next_reg, 0, 0, 0, 0, 0, 0, 0))
+                        out.insts.push(make_inst(OpKind.ConstNull, TypeTag.Ptr, 0, next_reg, 0, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
+                        next_reg += 1
+                    },
+                    TypeTag.U8 => {
+                        let v = parse_u64(mut c)?
+                        if v > 255 { fail AirError { code: 9, at: t_at } }
+                        let idx = out.u64s.len().to_u32()
+                        out.u64s.push(v)
+                        out.insts.push(make_inst(OpKind.ConstU, TypeTag.U8, 0, next_reg, idx, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
+                        next_reg += 1
+                    },
+                    TypeTag.I32 => {
+                        let v = parse_i64(mut c)?
+                        if v < -2147483648 || v > 2147483647 { fail AirError { code: 9, at: t_at } }
+                        let idx = out.i64s.len().to_u32()
+                        out.i64s.push(v)
+                        out.insts.push(make_inst(OpKind.ConstI, TypeTag.I32, 0, next_reg, idx, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
+                        next_reg += 1
+                    },
+                    TypeTag.U32 => {
+                        let v = parse_u64(mut c)?
+                        if v > 4294967295 { fail AirError { code: 9, at: t_at } }
+                        let idx = out.u64s.len().to_u32()
+                        out.u64s.push(v)
+                        out.insts.push(make_inst(OpKind.ConstU, TypeTag.U32, 0, next_reg, idx, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
+                        next_reg += 1
+                    },
+                    TypeTag.F32 => {
+                        let v = parse_f64(mut c)?
+                        let idx = out.f64s.len().to_u32()
+                        out.f64s.push(v)
+                        out.insts.push(make_inst(OpKind.ConstF, TypeTag.F32, 0, next_reg, idx, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
                         next_reg += 1
                     },
                     _ => fail AirError { code: 3, at: t_at },
@@ -330,7 +363,7 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
                 let lhs = parse_u32(mut c)?
                 expect(mut c, 44)?
                 let rhs = parse_u32(mut c)?
-                out.insts.push(make_inst(kind, TypeTag.Void, 1, next_reg, lhs, rhs, 0, 0, 0, 0, 0))
+                out.insts.push(make_inst(kind, TypeTag.Void, 1, next_reg, lhs, rhs, 0, 0, 0, 0, 0, op_at.to_u32()))
                 next_reg += 1
             },
             // binary ops: a s m d r A O X S H E N L G
@@ -359,7 +392,7 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
                 } else {
                     TypeTag.Void
                 }
-                out.insts.push(make_inst(kind, ty, 0, next_reg, lhs, rhs, 0, 0, 0, 0, 0))
+                out.insts.push(make_inst(kind, ty, 0, next_reg, lhs, rhs, 0, 0, 0, 0, 0, op_at.to_u32()))
                 next_reg += 1
             },
             // l<type><ptr>,<idx>
@@ -375,7 +408,7 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
                 let ptr = parse_u32(mut c)?
                 expect(mut c, 44)?
                 let idx = parse_u32(mut c)?
-                out.insts.push(make_inst(OpKind.Load, t, 0, next_reg, ptr, idx, 0, 0, 0, 0, 0))
+                out.insts.push(make_inst(OpKind.Load, t, 0, next_reg, ptr, idx, 0, 0, 0, 0, 0, op_at.to_u32()))
                 next_reg += 1
             },
             // w<ptr>,<idx>,<val>
@@ -385,14 +418,14 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
                 let idx = parse_u32(mut c)?
                 expect(mut c, 44)?
                 let val = parse_u32(mut c)?
-                out.insts.push(make_inst(OpKind.Store, TypeTag.Void, 0, 0, ptr, idx, val, 0, 0, 0, 0))
+                out.insts.push(make_inst(OpKind.Store, TypeTag.Void, 0, 0, ptr, idx, val, 0, 0, 0, 0, op_at.to_u32()))
             },
             // g<ptr>,<idx> (load byte zext to i64)
             103 => {
                 let ptr = parse_u32(mut c)?
                 expect(mut c, 44)?
                 let idx = parse_u32(mut c)?
-                out.insts.push(make_inst(OpKind.LoadByte, TypeTag.I64, 0, next_reg, ptr, idx, 0, 0, 0, 0, 0))
+                out.insts.push(make_inst(OpKind.LoadByte, TypeTag.I64, 0, next_reg, ptr, idx, 0, 0, 0, 0, 0, op_at.to_u32()))
                 next_reg += 1
             },
             // p<ptr>,<idx>,<val> (store low byte of i64)
@@ -402,41 +435,65 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
                 let idx = parse_u32(mut c)?
                 expect(mut c, 44)?
                 let val = parse_u32(mut c)?
-                out.insts.push(make_inst(OpKind.StoreByte, TypeTag.Void, 0, 0, ptr, idx, val, 0, 0, 0, 0))
+                out.insts.push(make_inst(OpKind.StoreByte, TypeTag.Void, 0, 0, ptr, idx, val, 0, 0, 0, 0, op_at.to_u32()))
             },
             // z<ptr>,<idx> (byte offset ptr + idx -> ptr)
             122 => {
                 let ptr = parse_u32(mut c)?
                 expect(mut c, 44)?
                 let idx = parse_u32(mut c)?
-                out.insts.push(make_inst(OpKind.PtrOff, TypeTag.Ptr, 0, next_reg, ptr, idx, 0, 0, 0, 0, 0))
+                out.insts.push(make_inst(OpKind.PtrOff, TypeTag.Ptr, 0, next_reg, ptr, idx, 0, 0, 0, 0, 0, op_at.to_u32()))
+                next_reg += 1
+            },
+            // C<type><reg> (scalar cast / convert)
+            67 => {
+                let t_at = c.pos
+                let t_b = next_byte(mut c)?
+                let .Some(t) = type_from_byte(t_b) else {
+                    fail AirError { code: 3, at: t_at }
+                }
+                if t == TypeTag.Void {
+                    fail AirError { code: 3, at: t_at }
+                }
+                let src_r = parse_u32(mut c)?
+                out.insts.push(make_inst(OpKind.Cast, t, 0, next_reg, src_r, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
+                next_reg += 1
+            },
+            // Q<cond>,<t>,<f> (branchless select)
+            81 => {
+                let cond = parse_u32(mut c)?
+                expect(mut c, 44)?
+                let tv = parse_u32(mut c)?
+                expect(mut c, 44)?
+                let fv = parse_u32(mut c)?
+                out.insts.push(make_inst(OpKind.Select, TypeTag.Void, 0, next_reg, cond, tv, fv, 0, 0, 0, 0, op_at.to_u32()))
                 next_reg += 1
             },
             // Y<id>(<args>) (OS/runtime intrinsic)
             89 => {
                 let id = parse_u32(mut c)?
                 let (as_, al) = parse_arg_list(mut c, mut out)?
-                out.insts.push(make_inst(OpKind.Intrinsic, TypeTag.Void, 0, next_reg, id, 0, 0, as_, al, 0, 0))
+                out.insts.push(make_inst(OpKind.Intrinsic, TypeTag.Void, 0, next_reg, id, 0, 0, as_, al, 0, 0, op_at.to_u32()))
                 next_reg += 1
             },
             // c<fn>(<args>)
             99 => {
                 let callee = parse_u32(mut c)?
                 let (as_, al) = parse_arg_list(mut c, mut out)?
-                out.insts.push(make_inst(OpKind.Call, TypeTag.Void, 0, next_reg, callee, 0, 0, as_, al, 0, 0))
+                out.insts.push(make_inst(OpKind.Call, TypeTag.Void, 0, next_reg, callee, 0, 0, as_, al, 0, 0, op_at.to_u32()))
                 next_reg += 1
             },
             // x<fn>(<args>)
             120 => {
                 let callee = parse_u32(mut c)?
                 let (as_, al) = parse_arg_list(mut c, mut out)?
-                out.insts.push(make_inst(OpKind.CallVoid, TypeTag.Void, 0, 0, callee, 0, 0, as_, al, 0, 0))
+                out.insts.push(make_inst(OpKind.CallVoid, TypeTag.Void, 0, 0, callee, 0, 0, as_, al, 0, 0, op_at.to_u32()))
             },
             // J<blk>(<args>)
             74 => {
                 let blk = parse_u32(mut c)?
                 let (as_, al) = parse_arg_list(mut c, mut out)?
-                out.insts.push(make_inst(OpKind.Jump, TypeTag.Void, 0, 0, blk, 0, 0, as_, al, 0, 0))
+                out.insts.push(make_inst(OpKind.Jump, TypeTag.Void, 0, 0, blk, 0, 0, as_, al, 0, 0, op_at.to_u32()))
                 is_term = true
             },
             // T[+|-]<cond>?<blkT>(<argsT>):<blkF>(<argsF>)
@@ -457,16 +514,16 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
                 expect(mut c, 58)?
                 let blk_f = parse_u32(mut c)?
                 let (fs, fl) = parse_arg_list(mut c, mut out)?
-                out.insts.push(make_inst(OpKind.Branch, TypeTag.Void, bflags, 0, cond, blk_t, blk_f, ts, tl, fs, fl))
+                out.insts.push(make_inst(OpKind.Branch, TypeTag.Void, bflags, 0, cond, blk_t, blk_f, ts, tl, fs, fl, op_at.to_u32()))
                 is_term = true
             },
             // R or R<reg>
             82 => {
                 if fn_ret == TypeTag.Void {
-                    out.insts.push(make_inst(OpKind.RetVoid, TypeTag.Void, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+                    out.insts.push(make_inst(OpKind.RetVoid, TypeTag.Void, 0, 0, 0, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
                 } else {
                     let r = parse_u32(mut c)?
-                    out.insts.push(make_inst(OpKind.Ret, TypeTag.Void, 0, 0, r, 0, 0, 0, 0, 0, 0))
+                    out.insts.push(make_inst(OpKind.Ret, TypeTag.Void, 0, 0, r, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
                 }
                 is_term = true
             },
@@ -511,10 +568,12 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
         reg_base: reg_base,
         inst_start: inst_start,
         inst_len: inst_len,
+        pos: blk_pos,
     })
 }
 
 priv fn parse_func(mut c: Cursor, mut out: Module) fails { AirError } {
+    let fn_pos = c.pos.to_u32()
     expect(mut c, 70)?
     let ret_at = c.pos
     let ret_b = next_byte(mut c)?
@@ -539,6 +598,7 @@ priv fn parse_func(mut c: Cursor, mut out: Module) fails { AirError } {
         blk_start: blk_start,
         blk_len: blk_len,
         reg_count: next_reg,
+        pos: fn_pos,
     })
 }
 

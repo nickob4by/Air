@@ -240,6 +240,35 @@ pub fn eval_func(m: Module, v: Verified, fn_idx: u64, init_args: [Val], depth: u
                 OpKind.RetVoid => {
                     return Val.Unit
                 },
+                OpKind.Cast => {
+                    let sv = regs[inst.a.to_u64()]
+                    let dt = inst.ty
+                    regs[inst.dst.to_u64()] = match (sv, dt) {
+                        (Val.I(x), TypeTag.I64) => Val.I(x),
+                        (Val.I(x), TypeTag.U64) => Val.U(x.to_u64()),
+                        (Val.I(x), TypeTag.F64) => Val.F(x.to_f64()),
+                        (Val.I(x), TypeTag.Bool) => Val.Q(x != 0),
+                        (Val.U(x), TypeTag.I64) => Val.I(x.to_i64()),
+                        (Val.U(x), TypeTag.U64) => Val.U(x),
+                        (Val.U(x), TypeTag.F64) => Val.F(x.to_f64()),
+                        (Val.U(x), TypeTag.Bool) => Val.Q(x != 0),
+                        (Val.F(x), TypeTag.I64) => Val.I(x.to_i64()),
+                        (Val.F(x), TypeTag.U64) => Val.U(x.to_u64()),
+                        (Val.F(x), TypeTag.F64) => Val.F(x),
+                        (Val.Q(x), TypeTag.I64) => Val.I(if x { 1 } else { 0 }),
+                        (Val.Q(x), TypeTag.U64) => Val.U(if x { 1 } else { 0 }),
+                        (Val.Q(x), TypeTag.Bool) => Val.Q(x),
+                        _ => fail VmError { msg: "unsupported cast in oracle vm" },
+                    }
+                },
+                OpKind.Select => {
+                    let cond = val_to_bool(regs[inst.a.to_u64()])?
+                    regs[inst.dst.to_u64()] = if cond {
+                        regs[inst.b.to_u64()]
+                    } else {
+                        regs[inst.c.to_u64()]
+                    }
+                },
                 OpKind.ConstNull | OpKind.ConstS | OpKind.Load | OpKind.LoadByte | OpKind.Store | OpKind.StoreByte | OpKind.PtrOff | OpKind.Intrinsic => {
                     fail VmError { msg: "memory/os ops unsupported in oracle vm" }
                 },

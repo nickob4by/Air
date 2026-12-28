@@ -81,7 +81,7 @@ test "emits valid llvm ir for fib with phi-free and loop phi modules" {
     let m = parse(fib)?
     let v = verify(m)?
     let ll = emit_llvm(m, v, true)?
-    assert ll.contains("define i64 @f0(i64 %r0)")
+    assert ll.contains("define internal i64 @f0(i64 %r0)")
     assert ll.contains("tail call i64 @f0")
     assert ll.contains("define i32 @main")
 

@@ -618,6 +618,33 @@ pub fn emit_pe_x64(m: Module, v: Verified) -> Vec<u8> fails { AirError } {
                         t.push_byte(72); t.push_byte(1); t.push_byte(200) // add rax, rcx
                         emit_store_slot_rax(mut t, inst.dst)
                     },
+                    OpKind.Cast => {
+                        let st = v.reg_types[base + inst.a.to_u64()]
+                        let dt = inst.ty
+                        if st == TypeTag.F64 || dt == TypeTag.F64 {
+                            fail AirError { code: 3, at: inst.pos.to_u64() }
+                        }
+                        emit_load_slot_rax(mut t, inst.a)
+                        if dt == TypeTag.Bool && st != TypeTag.Bool {
+                            // test rax, rax; setne al; movzx rax, al
+                            t.push_byte(72); t.push_byte(133); t.push_byte(192)
+                            emit_setcc_rax(mut t, 149)
+                        } else if st == TypeTag.Bool && dt != TypeTag.Bool {
+                            // and eax, 1
+                            t.push_byte(131); t.push_byte(224); t.push_byte(1)
+                        }
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
+                    OpKind.Select => {
+                        // cond != 0 -> rT else rF (cmovne)
+                        emit_load_slot_rax(mut t, inst.a)
+                        t.push_byte(72); t.push_byte(133); t.push_byte(192) // test rax, rax (sets ZF)
+                        emit_load_slot_rax(mut t, inst.c) // rF
+                        emit_load_slot_rcx(mut t, inst.b) // rT
+                        // cmovne rax, rcx (48 0F 45 C1)
+                        t.push_byte(72); t.push_byte(15); t.push_byte(69); t.push_byte(193)
+                        emit_store_slot_rax(mut t, inst.dst)
+                    },
                     OpKind.Store => {
                         emit_load_slot_rax(mut t, inst.a)
                         emit_load_slot_rcx(mut t, inst.b)
@@ -666,9 +693,153 @@ pub fn emit_pe_x64(m: Module, v: Verified) -> Vec<u8> fails { AirError } {
                                 emit_call_iat(mut t, iat_heap_alloc, mut rip_off, mut rip_rva)
                                 emit_store_slot_rax(mut t, inst.dst)
                             },
+                            11 => {
+                                // Y11(n) -> HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY=8, n)
+                                emit_call_iat(mut t, iat_get_proc_heap, mut rip_off, mut rip_rva)
+                                t.push_byte(72); t.push_byte(137); t.push_byte(193) // rcx = heap
+                                t.push_byte(186); t.push_u32_le(8)                 // edx = HEAP_ZERO_MEMORY
+                                emit_load_slot_rax(mut t, m.args[as_])
+                                t.push_byte(73); t.push_byte(137); t.push_byte(192) // r8 = n
+                                emit_call_iat(mut t, iat_heap_alloc, mut rip_off, mut rip_rva)
+                                emit_store_slot_rax(mut t, inst.dst)
+                            },
                             6 => {
-                                // Y6() -> 1 (minimal stub for raw CLI exit-code mode)
-                                emit_mov_rax_imm64(mut t, 1)
+                                // Y6() -> real argc from GetCommandLineA()
+                                emit_call_iat(mut t, iat_get_cmd_line, mut rip_off, mut rip_rva)
+                                t.push_byte(73); t.push_byte(137); t.push_byte(194) // r10 = cmd
+                                t.push_byte(49); t.push_byte(192) // eax = 0 (argc)
+                                let l_ac = t.len()
+                                // skip spaces
+                                t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(10) // movzx ecx, byte [r10]
+                                t.push_byte(132); t.push_byte(201) // test cl, cl
+                                let jz_ac = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(128); t.push_byte(249); t.push_byte(32) // cmp cl, ' '
+                                let jne_tok = t.len(); t.push_byte(117); t.push_byte(0)
+                                t.push_byte(73); t.push_byte(255); t.push_byte(194) // inc r10
+                                t.push_byte(235); t.push_byte((l_ac.to_i64() - (t.len().to_i64() + 1)).to_u8())
+                                let tok_pos = t.len()
+                                t.push_byte(255); t.push_byte(192) // inc eax
+                                // if quoted skip to closing quote, else skip to space/nul
+                                t.push_byte(128); t.push_byte(249); t.push_byte(34) // cmp cl, '"'
+                                let jne_uq = t.len(); t.push_byte(117); t.push_byte(0)
+                                t.push_byte(73); t.push_byte(255); t.push_byte(194)
+                                let l_qt = t.len()
+                                t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(10)
+                                t.push_byte(132); t.push_byte(201)
+                                let jz_ac2 = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(128); t.push_byte(249); t.push_byte(34)
+                                let je_qend = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(73); t.push_byte(255); t.push_byte(194)
+                                t.push_byte(235); t.push_byte((l_qt.to_i64() - (t.len().to_i64() + 1)).to_u8())
+                                let qend_pos = t.len()
+                                t.push_byte(73); t.push_byte(255); t.push_byte(194)
+                                t.push_byte(235); t.push_byte((l_ac.to_i64() - (t.len().to_i64() + 1)).to_u8())
+                                let uq_pos = t.len()
+                                t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(10)
+                                t.push_byte(132); t.push_byte(201)
+                                let jz_ac3 = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(128); t.push_byte(249); t.push_byte(32)
+                                let je_ac = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(73); t.push_byte(255); t.push_byte(194)
+                                t.push_byte(235); t.push_byte((uq_pos.to_i64() - (t.len().to_i64() + 1)).to_u8())
+                                let done_ac = t.len()
+                                let tv_ac = std.bytes.Bytes.into_vec(move t)
+                                tv_ac[jz_ac + 1] = (done_ac.to_i64() - (jz_ac.to_i64() + 2)).to_u8()
+                                tv_ac[jne_tok + 1] = (tok_pos.to_i64() - (jne_tok.to_i64() + 2)).to_u8()
+                                tv_ac[jne_uq + 1] = (uq_pos.to_i64() - (jne_uq.to_i64() + 2)).to_u8()
+                                tv_ac[jz_ac2 + 1] = (done_ac.to_i64() - (jz_ac2.to_i64() + 2)).to_u8()
+                                tv_ac[je_qend + 1] = (qend_pos.to_i64() - (je_qend.to_i64() + 2)).to_u8()
+                                tv_ac[jz_ac3 + 1] = (done_ac.to_i64() - (jz_ac3.to_i64() + 2)).to_u8()
+                                tv_ac[je_ac + 1] = (l_ac.to_i64() - (je_ac.to_i64() + 2)).to_u8()
+                                t = std.bytes.Bytes.with_capacity(tv_ac.len() + 2048)
+                                t.push_bytes(tv_ac.view_of())
+                                emit_store_slot_rax(mut t, inst.dst)
+                            },
+                            7 => {
+                                // Y7(i) -> HeapAlloc'd NUL-terminated copy of argv[i] (or null if out of range)
+                                emit_call_iat(mut t, iat_get_cmd_line, mut rip_off, mut rip_rva)
+                                t.push_byte(73); t.push_byte(137); t.push_byte(194) // r10 = cmd
+                                emit_load_slot_rdx(mut t, m.args[as_])             // rdx = target index
+                                t.push_byte(69); t.push_byte(49); t.push_byte(192) // r8 = 0 (cur idx)
+                                let l_a7 = t.len()
+                                t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(10) // movzx ecx, [r10]
+                                t.push_byte(132); t.push_byte(201)
+                                let jz_null = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(128); t.push_byte(249); t.push_byte(32)
+                                let jne_t7 = t.len(); t.push_byte(117); t.push_byte(0)
+                                t.push_byte(73); t.push_byte(255); t.push_byte(194)
+                                t.push_byte(235); t.push_byte((l_a7.to_i64() - (t.len().to_i64() + 1)).to_u8())
+                                let t7_pos = t.len()
+                                // r9 = start of token, r11 = 0 (end delim: 32 or 34)
+                                t.push_byte(77); t.push_byte(137); t.push_byte(209) // mov r9, r10
+                                t.push_byte(65); t.push_byte(187); t.push_u32_le(32) // mov r11d, ' '
+                                t.push_byte(128); t.push_byte(249); t.push_byte(34)
+                                let jne_s7 = t.len(); t.push_byte(117); t.push_byte(0)
+                                t.push_byte(73); t.push_byte(255); t.push_byte(194) // skip '"'
+                                t.push_byte(77); t.push_byte(137); t.push_byte(209) // mov r9, r10
+                                t.push_byte(65); t.push_byte(187); t.push_u32_le(34) // mov r11d, '"'
+                                let s7_pos = t.len()
+                                let l_sc = t.len()
+                                t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(10)
+                                t.push_byte(132); t.push_byte(201)
+                                let jz_ed = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(68); t.push_byte(56); t.push_byte(217) // cmp cl, r11b
+                                let je_ed = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(73); t.push_byte(255); t.push_byte(194)
+                                t.push_byte(235); t.push_byte((l_sc.to_i64() - (t.len().to_i64() + 1)).to_u8())
+                                let ed_pos = t.len()
+                                // if r8 == rdx: copy [r9..r10] + '\0'
+                                t.push_byte(73); t.push_byte(57); t.push_byte(208) // cmp r8, rdx
+                                let je_hit = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(73); t.push_byte(255); t.push_byte(192) // inc r8
+                                t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(10)
+                                t.push_byte(132); t.push_byte(201)
+                                let jz_n2 = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(73); t.push_byte(255); t.push_byte(194) // advance past delim
+                                t.push_byte(235); t.push_byte((l_a7.to_i64() - (t.len().to_i64() + 1)).to_u8())
+                                let null_pos = t.len()
+                                t.push_byte(49); t.push_byte(192) // xor eax, eax
+                                let jmp_st = t.len(); t.push_byte(235); t.push_byte(0)
+                                let hit_pos = t.len()
+                                // Save r9 (start) and len = r10-r9 across HeapAlloc in [rbp-frame..]? Use safe rsp+32? No, push r9, push len!
+                                // Align 16B: push r9; sub r10, r9; push r10; sub rsp, 32
+                                t.push_byte(65); t.push_byte(81) // push r9
+                                t.push_byte(77); t.push_byte(41); t.push_byte(202) // sub r10, r9 (len)
+                                t.push_byte(65); t.push_byte(82) // push r10
+                                t.push_byte(72); t.push_byte(131); t.push_byte(236); t.push_byte(32) // sub rsp, 32
+                                emit_call_iat(mut t, iat_get_proc_heap, mut rip_off, mut rip_rva)
+                                t.push_byte(72); t.push_byte(137); t.push_byte(193) // rcx = heap
+                                t.push_byte(186); t.push_u32_le(8)                 // edx = HEAP_ZERO_MEMORY
+                                t.push_byte(76); t.push_byte(139); t.push_byte(68); t.push_byte(36); t.push_byte(32) // r8 = len
+                                t.push_byte(73); t.push_byte(255); t.push_byte(192) // inc r8 (+1 for NUL)
+                                emit_call_iat(mut t, iat_heap_alloc, mut rip_off, mut rip_rva)
+                                t.push_byte(72); t.push_byte(131); t.push_byte(196); t.push_byte(32)
+                                t.push_byte(65); t.push_byte(90) // pop r10 (len)
+                                t.push_byte(65); t.push_byte(89) // pop r9 (src)
+                                t.push_byte(73); t.push_byte(137); t.push_byte(195) // r11 = dst
+                                t.push_byte(49); t.push_byte(201) // ecx = 0
+                                let l_cp = t.len()
+                                t.push_byte(76); t.push_byte(57); t.push_byte(209) // cmp rcx, r10
+                                let je_cp = t.len(); t.push_byte(116); t.push_byte(0)
+                                t.push_byte(65); t.push_byte(15); t.push_byte(182); t.push_byte(20); t.push_byte(9) // movzx edx, byte [r9+rcx]
+                                t.push_byte(65); t.push_byte(136); t.push_byte(20); t.push_byte(11) // mov [r11+rcx], dl
+                                t.push_byte(72); t.push_byte(255); t.push_byte(193) // inc rcx
+                                t.push_byte(235); t.push_byte((l_cp.to_i64() - (t.len().to_i64() + 1)).to_u8())
+                                let cp_done = t.len()
+                                // rax already holds dst
+                                let st_pos = t.len()
+                                let tv_a7 = std.bytes.Bytes.into_vec(move t)
+                                tv_a7[jz_null + 1] = (null_pos.to_i64() - (jz_null.to_i64() + 2)).to_u8()
+                                tv_a7[jne_t7 + 1] = (t7_pos.to_i64() - (jne_t7.to_i64() + 2)).to_u8()
+                                tv_a7[jne_s7 + 1] = (s7_pos.to_i64() - (jne_s7.to_i64() + 2)).to_u8()
+                                tv_a7[jz_ed + 1] = (ed_pos.to_i64() - (jz_ed.to_i64() + 2)).to_u8()
+                                tv_a7[je_ed + 1] = (ed_pos.to_i64() - (je_ed.to_i64() + 2)).to_u8()
+                                tv_a7[je_hit + 1] = (hit_pos.to_i64() - (je_hit.to_i64() + 2)).to_u8()
+                                tv_a7[jz_n2 + 1] = (null_pos.to_i64() - (jz_n2.to_i64() + 2)).to_u8()
+                                tv_a7[jmp_st + 1] = (st_pos.to_i64() - (jmp_st.to_i64() + 2)).to_u8()
+                                tv_a7[je_cp + 1] = (cp_done.to_i64() - (je_cp.to_i64() + 2)).to_u8()
+                                t = std.bytes.Bytes.with_capacity(tv_a7.len() + 2048)
+                                t.push_bytes(tv_a7.view_of())
                                 emit_store_slot_rax(mut t, inst.dst)
                             },
                             8 => {

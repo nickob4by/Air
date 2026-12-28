@@ -1,4 +1,4 @@
-# Air Agent Sheet (`air.exe` v0.3)
+# Air Agent Sheet (`air.exe` v0.5)
 
 Emit valid, fast `.air` programs on the first try. Strictly single-pass, zero whitespace outside `ks`, zero names, zero comments.
 
@@ -10,20 +10,25 @@ A1<fn>($<fn>)*
 ```
 - Entry function: `f0` (IDs implicit `0,1,2,...`). Block IDs `0,1,...` per fn; `b0` params **must** match `<params>`.
 - Value IDs (SSA registers): implicit `0,1,2,...` per fn. Every block param and every value-producing op allocates the next ID in strict block order. No leading zeros on numbers (`0` ok), no `-0`.
-- Types (1 byte): `i`=`i64`, `u`=`u64`, `f`=`f64`, `q`=`i1`, `p`=`ptr`, `P`=`noalias ptr` (fn headers only), `v`=`void` (return only).
+- Types (1 byte): `i`=`i64`, `u`=`u64`, `f`=`f64`, `q`=`i1`, `p`=`ptr`, `P`=`noalias ptr` (fn headers only), `v`=`void` (return only), `b`=`u8`, `d`=`i32`, `w`=`u32`, `e`=`f32`, `W`=`v4i64`, `D`=`v4f64`.
 
 ## Opcodes
 **Value-producing (allocates next reg):**
-- `ki<n>` `ku<n>` `kf<x>` `kq0|1` `kp0` (null ptr)
+- `ki<n>` `ku<n>` `kb<n>` `kd<n>` `kw<n>` `kf<x>` `ke<x>` `kq0|1` `kp0` (null ptr)
 - `ks<len>:<raw_bytes>` (NUL-terminated `.rodata` ptr; reads exact `<len>` bytes verbatim, including spaces/`\n`/`;`/`|`/`$`)
 - `a<r1>,<r2>` `s` `m` `d` `r` (arith/rem; prefix `!` on `a`/`s`/`m`/`d` for `nsw`/`nuw`/`fast`)
 - `A` (`&`) `O` (`|`) `X` (`^`) `S` (`<<`) `H` (`>>`, `ashr`/`lshr`) — `i`/`u`
 - `E` `N` `L` `G` (comparisons → `q`; `E`/`N` allow `p`)
 - `l<ty><p>,<i>` (typed elem load) · `g<p>,<i>` (byte load zext→`i`) · `z<p>,<i>` (byte ptr offset `p+i→p`)
+- `C<ty><r>` (scalar cast: `i<->u`, `i/u<->f`, `q<->i/u`, `p<->i/u`, `p->q`, same→same) · `Q<c>,<t>,<f>` (branchless select)
 - `c<fn>(<args>)` (call non-void fn)
-- `Y<id>(<args>)` — OS/libc intrinsics:
+- `Y<id>(<args>)` — OS/libc/CPU intrinsics:
   - `Y0(n)->p` malloc · `Y1(path,mode)->p` fopen · `Y2(buf,n,fp)->i` fread · `Y3(buf,n,fp)->i` fwrite · `Y4(fp)->i` fclose · `Y5(cmd)->i` system
   - `Y6()->i` argc · `Y7(i)->p` argv[i] (bounds-checked) · `Y8(p)->i` free · `Y9(buf,n)->i` stdout · `Y10(buf,n)->i` stderr · `Y11(n)->p` calloc(n,1)
+  - `Y12(p,n)->p` realloc · `Y13(dst,src,n)->p` memcpy · `Y14(dst,val,n)->p` memset · `Y15(a,b,n)->i` memcmp
+  - Pure (keep `memory(none)`): `Y16(x,n)->same` rotl64 · `Y17(x,n)->same` rotr64 · `Y18(x)->same` bswap64 · `Y19(x)->same` ctz64 · `Y20(x)->same` clz64 · `Y21(x)->same` popcnt64 · `Y22(x)->f` sqrt · `Y23(a,b,c)->f` fma
+  - Unaligned LE byte-offset: `Y24(p,off)->u` load64 · `Y25(p,off)->u` load32 · `Y26(p,off,v)->i` store64 · `Y27(p,off,v)->i` store32
+  - SIMD AVX2 (`W`=`v4i64`, `D`=`v4f64`; all pure except `Y30`–`Y32`): `Y28(x)->W` splat · `Y29(x)->D` splat · `Y30(p,off)->W` load · `Y31(p,off)->D` load · `Y32(p,off,v)->i` store · `Y33(v,lane)->i` extract · `Y34(v,lane)->f` extract · `Y35(v)->i` hsum · `Y36(v)->f` hsum · `Y37(a,b,c)->D` vfma
   - Calling `Y6`/`Y7` with `F..` (`f0()->i`) runs in raw CLI mode (exit code = `f0` return value).
 
 **Void (no reg):** `w<p>,<i>,<v>` (typed store) · `p<p>,<i>,<v>` (byte store) · `x<fn>(<args>)` (call void fn)
@@ -34,10 +39,9 @@ A1<fn>($<fn>)*
 - `R<r>` (or `R` for void)
 
 ## CLI
-- `air.exe check <f.air>` → `OK` (exit 0) or `E<dd>@<off>` (exit 1)
-- `air.exe ir <f.air> [--raw]` → LLVM IR to stdout
-- `air.exe build <f.air> -o <out.exe>` → lean stripped `-O3 -march=native` `.exe` (**10 KB**)
-- `air_x64.exe build --fast <f.air> -o <out.exe>` → zero-Clang direct x86-64 `.exe` (**1.5–2.5 KB**, int/ptr/byte/`Y0,6,8,9,10`)
+- `air.exe check <f.air...>`, `air.exe ir <f.air...> [--raw|--guard]`
+- `air.exe build <f.air...> [-o out.exe] [--guard]` → lean stripped `-O3 -march=native` `.exe` (**10–12 KB**); `--guard` adds overflow/div0/null/UAF/bounds traps; multiple `.air` files auto-remap `c`/`x` IDs
+- `air_x64.exe build --fast <f.air> -o <out.exe>` → zero-Clang direct x86-64 `.exe` (**1.5–2.5 KB**, int/ptr/byte/`C`/`Q`/`Y0,6,7,8,9,10,11`)
 
 ## Error Codes
 `E01` bad header · `E02` unexpected byte/ws · `E03` unknown op/type · `E04` type mismatch · `E05` undef/non-dom reg/blk/fn · `E06` arity mismatch · `E07` bad terminator · `E08` entry params mismatch · `E09` overflow

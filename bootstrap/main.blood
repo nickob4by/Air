@@ -1,7 +1,93 @@
 namespace air
 
 priv fn usage() -> str {
-    "air <check|ir|vm|build|run> <file.air> [args|-o out|--fast|--raw]\n"
+    "air <check|ir|vm|build|run> <file.air...> [args|-o out|--fast|--raw|--guard]\n"
+}
+
+priv fn count_and_remap_air(src: [u8], fn_off: u64, mut out: std.bytes.Bytes) -> u64 fails { AirError } {
+    if src.len() < 2 || src[0] != 65 || src[1] != 49 {
+        fail AirError { code: 1, at: 0 }
+    }
+    let fn_count: u64 = 1
+    let i: u64 = 2
+    let at_op = false
+    while i < src.len() {
+        let b = src[i]
+        // Inside ks<len>:<raw_bytes>, copy verbatim without touching bytes
+        if b == 107 && i + 2 < src.len() && src[i + 1] == 115 && at_op {
+            out.push_byte(b)
+            out.push_byte(115)
+            i += 2
+            let slen: u64 = 0
+            while i < src.len() && src[i] >= 48 && src[i] <= 57 {
+                let db = src[i]
+                out.push_byte(db)
+                slen = slen * 10 + (db - 48).to_u64()
+                i += 1
+            }
+            if i >= src.len() || src[i] != 58 {
+                fail AirError { code: 2, at: i }
+            }
+            out.push_byte(58)
+            i += 1
+            if i + slen > src.len() {
+                fail AirError { code: 2, at: i }
+            }
+            for _ in 0..slen {
+                out.push_byte(src[i])
+                i += 1
+            }
+            at_op = false
+            continue
+        }
+        // Remap c<fn>( / x<fn>( at opcode position
+        if at_op && (b == 99 || b == 120) && i + 1 < src.len() && src[i + 1] >= 48 && src[i + 1] <= 57 {
+            out.push_byte(b)
+            i += 1
+            let cid: u64 = 0
+            while i < src.len() && src[i] >= 48 && src[i] <= 57 {
+                cid = cid * 10 + (src[i] - 48).to_u64()
+                i += 1
+            }
+            out.push_u64(cid + fn_off)
+            at_op = false
+            continue
+        }
+        if b == 36 {
+            fn_count += 1
+        }
+        out.push_byte(b)
+        // ':' (58), ';' (59), '|' (124) precede next opcode (except header B/F handled safely because B/F never start with c/x/ks)
+        at_op = b == 58 || b == 59
+        i += 1
+    }
+    fn_count
+}
+
+priv fn load_merged(paths: [str]) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, AirError } {
+    if paths.len() == 1 {
+        return std.sys.Fs.read(paths[0])?
+    }
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("A1")
+    let fn_off: u64 = 0
+    for pi in 0..paths.len() {
+        if pi > 0 {
+            out.push_byte(36)
+        }
+        let src = std.sys.Fs.read(paths[pi])?
+        let nf = count_and_remap_air(src.view_of(), fn_off, mut out)?
+        fn_off += nf
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn parse_and_verify_many(paths: [str]) -> (Module, Verified) needs { std.sys.Fs } fails { std.sys.IoError, AirError } {
+    let src = load_merged(paths)?
+    let m = empty_module()
+    parse_into(src.view_of(), mut m)?
+    let v = verify(m)?
+    (m, v)
 }
 
 priv fn parse_and_verify(path: str) -> (Module, Verified) needs { std.sys.Fs } fails { std.sys.IoError, AirError } {
@@ -61,6 +147,10 @@ priv fn clang_build(ll_path: str, out_path: str) needs { std.sys.Process } fails
     cmd.args.push("-fdata-sections")
     cmd.args.push("-Wl,--gc-sections")
     cmd.args.push("-Wl,--file-alignment,512")
+    cmd.args.push("-mllvm")
+    cmd.args.push("-align-all-functions=6")
+    cmd.args.push("-mllvm")
+    cmd.args.push("-align-all-blocks=4")
     cmd.args.push("-x")
     cmd.args.push("ir")
     cmd.args.push(ll_path.clone())
@@ -78,7 +168,11 @@ pub fn run_cli(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Pro
     let path = args[1]
 
     if verb == "check" {
-        let _ = parse_and_verify(path) catch {
+        let in_paths: Vec<str> = []
+        for ai in 1..args.len() {
+            in_paths.push(args[ai].clone())
+        }
+        let _ = parse_and_verify_many(in_paths.view_of()) catch {
             AirError { code, at } => {
                 std.sys.Stdio.write_out("${format_error(AirError { code: code, at: at })}\n")?
                 return 1
@@ -90,15 +184,26 @@ pub fn run_cli(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Pro
     }
 
     if verb == "ir" {
-        let raw = args.len() >= 3 && args[2] == "--raw"
-        let (m, v) = parse_and_verify(path) catch {
+        let raw = false
+        let guard = false
+        let in_paths: Vec<str> = []
+        for ai in 1..args.len() {
+            if args[ai] == "--raw" {
+                raw = true
+            } else if args[ai] == "--guard" {
+                guard = true
+            } else {
+                in_paths.push(args[ai].clone())
+            }
+        }
+        let (m, v) = parse_and_verify_many(in_paths.view_of()) catch {
             AirError { code, at } => {
                 std.sys.Stdio.eprintln(format_error(AirError { code: code, at: at }))
                 return 1
             },
             _ => ?,
         }
-        let ll = emit_llvm(m, v, !raw)?
+        let ll = emit_llvm_opts(m, v, !raw, guard)?
         std.sys.Stdio.write_out(ll)?
         return 0
     }
@@ -125,27 +230,30 @@ pub fn run_cli(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Pro
 
     if verb == "build" {
         let fast = false
-        let in_path = path
+        let guard = false
         let out_path = "a.exe"
+        let in_paths: Vec<str> = []
         let ai: u64 = 1
-        let got_in = false
         while ai < args.len() {
             if args[ai] == "--fast" {
                 fast = true
                 ai += 1
+            } else if args[ai] == "--guard" {
+                guard = true
+                ai += 1
             } else if args[ai] == "-o" && ai + 1 < args.len() {
                 out_path = args[ai + 1]
                 ai += 2
-            } else if !got_in {
-                in_path = args[ai]
-                got_in = true
-                ai += 1
             } else {
-                out_path = args[ai]
+                in_paths.push(args[ai].clone())
                 ai += 1
             }
         }
-        let (m, v) = parse_and_verify(in_path) catch {
+        if in_paths.len() == 0 {
+            std.sys.Stdio.write_out(usage())?
+            return 2
+        }
+        let (m, v) = parse_and_verify_many(in_paths.view_of()) catch {
             AirError { code, at } => {
                 std.sys.Stdio.eprintln(format_error(AirError { code: code, at: at }))
                 return 1
@@ -163,7 +271,7 @@ pub fn run_cli(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Pro
             std.sys.Stdio.write_out("ok:${out_path}\n")?
             return 0
         }
-        let ll = emit_llvm(m, v, true)?
+        let ll = emit_llvm_opts(m, v, true, guard)?
         let ll_path = "${out_path}.ll"
         std.sys.write_text(ll_path, ll)?
         clang_build(ll_path, out_path) catch {

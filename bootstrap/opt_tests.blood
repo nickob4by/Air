@@ -81,7 +81,58 @@ test "parses, verifies, and lowers v0.3 byte ops, ptr offset, null ptr, and Y0-Y
     assert ll.contains("call i64 @fwrite(ptr %r1, i64 1, i64 %r2")
     assert ll.contains("store i64 %ac64, ptr @__air_argc")
     assert ll.contains("call i64 @f0()")
-    assert !ll.contains("memory(none)")
+    assert !ll.contains("define i64 @f0() nounwind memory(none)")
+}
+
+test "parses, verifies, and lowers v0.4 C casts, Q select, and Y12-Y27 intrinsics" {
+    // VM check for C (cast) and Q (select)
+    let csrc = "A1Fii:Bi:Cf0;Ci1;Cu0;Cq3;Ci4;ki10;ki20;Q4,6,7;R8"
+    let cm = parse(csrc)?
+    let cv = verify(cm)?
+    let cr = eval_func(cm, cv, 0, [Val.I(7)], 0)?
+    assert cr is Val.I(x) && x == 10
+    let cr0 = eval_func(cm, cv, 0, [Val.I(0)], 0)?
+    assert cr0 is Val.I(x) && x == 20
+
+    // Pure bit/math intrinsics Y16-Y23 keep memory(none) on @f0
+    let psrc = "A1Fuu:Bu:ki7;Y16(0,1);Y17(2,1);Y18(3);Y19(4);Y20(5);Y21(6);Cf7;Y22(8);Y23(9,9,9);Cu10;R11"
+    let pm = parse(psrc)?
+    let pv = verify(pm)?
+    let pll = emit_llvm(pm, pv, false)?
+    assert pll.contains("define i64 @f0(i64 %r0) nounwind memory(none)")
+    assert pll.contains("call i64 @llvm.fshl.i64")
+    assert pll.contains("call i64 @llvm.fshr.i64")
+    assert pll.contains("call i64 @llvm.bswap.i64")
+    assert pll.contains("call i64 @llvm.cttz.i64")
+    assert pll.contains("call i64 @llvm.ctlz.i64")
+    assert pll.contains("call i64 @llvm.ctpop.i64")
+    assert pll.contains("call double @llvm.sqrt.f64")
+    assert pll.contains("call double @llvm.fma.f64")
+
+    // Memory/unaligned intrinsics Y12-Y15, Y24-Y27
+    let msrc = "A1Fi:B:ki16;ki32;ki0;ki99;Y0(0);Y12(4,1);Y13(5,5,0);Y14(5,3,0);Y15(5,5,0);Y24(5,2);Y25(5,2);Y26(5,2,9);Y27(5,2,10);Y8(5);R8"
+    let mm = parse(msrc)?
+    let mv = verify(mm)?
+    let mll = emit_llvm(mm, mv, false)?
+    assert mll.contains("call ptr @realloc")
+    assert mll.contains("call void @llvm.memcpy.p0.p0.i64")
+    assert mll.contains("call void @llvm.memset.p0.i64")
+    assert mll.contains("call i32 @memcmp")
+    assert mll.contains("load i64, ptr %t")
+    assert mll.contains("align 1")
+    assert mll.contains("load i32, ptr %t")
+    assert mll.contains("store i64")
+    assert mll.contains("store i32")
+    assert !mll.contains("define i64 @f0() nounwind memory(none)")
+
+    // Rejects invalid casts (p -> f) and mismatched Q arms
+    let bm1 = parse("A1Ffp:Bp:Cf0;R1")?
+    let br1 = try { verify(bm1)? }
+    assert br1 is .Err(e) && e.code == 4
+
+    let bm2 = parse("A1Fiq:Bq:ki1;ku2;Q0,1,2;R3")?
+    let br2 = try { verify(bm2)? }
+    assert br2 is .Err(e) && e.code == 4
 }
 
 test "parses, verifies, and lowers ks byte-string literals including spaces and newlines" {

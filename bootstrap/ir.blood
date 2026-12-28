@@ -8,6 +8,12 @@ pub enum TypeTag {
     Bool,
     Ptr,
     Void,
+    U8,
+    I32,
+    U32,
+    F32,
+    V4I64,
+    V4F64,
 }
 
 @derive(Copy, Eq)
@@ -37,6 +43,8 @@ pub enum OpKind {
     Store,
     StoreByte,
     PtrOff,
+    Cast,
+    Select,
     Call,
     CallVoid,
     Intrinsic,
@@ -60,12 +68,18 @@ pub fn format_error(e: AirError) -> str {
 
 pub fn type_from_byte(b: u8) -> Option<TypeTag> {
     match b {
-        105 => .Some(TypeTag.I64),
-        117 => .Some(TypeTag.U64),
-        102 => .Some(TypeTag.F64),
-        113 => .Some(TypeTag.Bool),
-        112 => .Some(TypeTag.Ptr),
-        118 => .Some(TypeTag.Void),
+        105 => .Some(TypeTag.I64),   // i
+        117 => .Some(TypeTag.U64),   // u
+        102 => .Some(TypeTag.F64),   // f
+        113 => .Some(TypeTag.Bool),  // q
+        112 => .Some(TypeTag.Ptr),   // p
+        118 => .Some(TypeTag.Void),  // v
+        98  => .Some(TypeTag.U8),    // b
+        100 => .Some(TypeTag.I32),   // d
+        119 => .Some(TypeTag.U32),   // w
+        101 => .Some(TypeTag.F32),   // e
+        87  => .Some(TypeTag.V4I64), // W
+        68  => .Some(TypeTag.V4F64), // D
         _ => .None,
     }
 }
@@ -78,6 +92,12 @@ pub fn type_to_char(t: TypeTag) -> str {
         TypeTag.Bool => "q",
         TypeTag.Ptr => "p",
         TypeTag.Void => "v",
+        TypeTag.U8 => "b",
+        TypeTag.I32 => "d",
+        TypeTag.U32 => "w",
+        TypeTag.F32 => "e",
+        TypeTag.V4I64 => "W",
+        TypeTag.V4F64 => "D",
     }
 }
 
@@ -94,6 +114,7 @@ pub struct Inst {
     pub arg_len: u32,
     pub alt_start: u32,
     pub alt_len: u32,
+    pub pos: u32,
 }
 
 @derive(Copy)
@@ -103,6 +124,7 @@ pub struct Block {
     pub reg_base: u32,
     pub inst_start: u32,
     pub inst_len: u32,
+    pub pos: u32,
 }
 
 @derive(Copy)
@@ -113,6 +135,7 @@ pub struct Func {
     pub blk_start: u32,
     pub blk_len: u32,
     pub reg_count: u32,
+    pub pos: u32,
 }
 
 pub struct Module {

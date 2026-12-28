@@ -5,16 +5,32 @@ pub struct Verified {
     pub reg_types: Vec<TypeTag>,
 }
 
-priv fn is_numeric(t: TypeTag) -> bool {
-    t == TypeTag.I64 || t == TypeTag.U64 || t == TypeTag.F64
+priv fn is_int(t: TypeTag) -> bool {
+    t == TypeTag.I64 || t == TypeTag.U64 || t == TypeTag.U8 || t == TypeTag.I32 || t == TypeTag.U32
 }
 
-priv fn is_int(t: TypeTag) -> bool {
-    t == TypeTag.I64 || t == TypeTag.U64
+priv fn is_unsigned_int(t: TypeTag) -> bool {
+    t == TypeTag.U64 || t == TypeTag.U8 || t == TypeTag.U32
+}
+
+priv fn is_float(t: TypeTag) -> bool {
+    t == TypeTag.F64 || t == TypeTag.F32
+}
+
+priv fn is_vec(t: TypeTag) -> bool {
+    t == TypeTag.V4I64 || t == TypeTag.V4F64
+}
+
+priv fn is_scalar_numeric(t: TypeTag) -> bool {
+    is_int(t) || is_float(t)
+}
+
+priv fn is_numeric(t: TypeTag) -> bool {
+    is_int(t) || is_float(t) || is_vec(t)
 }
 
 priv fn is_eqable(t: TypeTag) -> bool {
-    t == TypeTag.I64 || t == TypeTag.U64 || t == TypeTag.F64 || t == TypeTag.Bool || t == TypeTag.Ptr
+    is_scalar_numeric(t) || t == TypeTag.Bool || t == TypeTag.Ptr
 }
 
 priv fn is_value_type(t: TypeTag) -> bool {
@@ -43,17 +59,18 @@ priv fn check_reg(
     row_words: u64,
     reg_base: u64,
     reg_types: [TypeTag],
+    err_pos: u64,
 ) -> TypeTag fails { AirError } {
     if r >= fn_reg_count {
-        fail AirError { code: 5, at: r.to_u64() }
+        fail AirError { code: 5, at: err_pos }
     }
     let db = def_blk[r.to_u64()].to_u64()
     if db == cur_blk {
         if r >= cur_reg_limit {
-            fail AirError { code: 5, at: r.to_u64() }
+            fail AirError { code: 5, at: err_pos }
         }
     } else if !bit_get(dom, row_words, cur_blk, db) {
-        fail AirError { code: 5, at: r.to_u64() }
+        fail AirError { code: 5, at: err_pos }
     }
     reg_types[reg_base + r.to_u64()]
 }
@@ -229,20 +246,21 @@ priv fn check_block_args(
     row_words: u64,
     reg_base: u64,
     reg_types: [TypeTag],
+    err_pos: u64,
 ) fails { AirError } {
     if target_blk >= f.blk_len {
-        fail AirError { code: 5, at: target_blk.to_u64() }
+        fail AirError { code: 5, at: err_pos }
     }
     let tb = m.blocks[f.blk_start.to_u64() + target_blk.to_u64()]
     if arg_len != tb.param_len {
-        fail AirError { code: 6, at: target_blk.to_u64() }
+        fail AirError { code: 6, at: err_pos }
     }
     for i in 0..arg_len.to_u64() {
         let r = m.args[arg_start.to_u64() + i]
-        let got = check_reg(r, f.reg_count, cur_blk, cur_reg_limit, def_blk, dom, row_words, reg_base, reg_types)?
+        let got = check_reg(r, f.reg_count, cur_blk, cur_reg_limit, def_blk, dom, row_words, reg_base, reg_types, err_pos)?
         let want = m.blk_params[tb.param_start.to_u64() + i]
         if got != want {
-            fail AirError { code: 4, at: r.to_u64() }
+            fail AirError { code: 4, at: err_pos }
         }
     }
 }
@@ -264,17 +282,17 @@ pub fn verify(m: Module) -> Verified fails { AirError } {
         let f = m.funcs[fi]
         let base = fn_reg_base[fi].to_u64()
         if f.blk_len == 0 {
-            fail AirError { code: 7, at: fi }
+            fail AirError { code: 7, at: f.pos.to_u64() }
         }
         let b0 = m.blocks[f.blk_start.to_u64()]
         if b0.param_len != f.param_len {
-            fail AirError { code: 8, at: fi }
+            fail AirError { code: 8, at: b0.pos.to_u64() }
         }
         for pi in 0..f.param_len.to_u64() {
             let ft = m.fn_params[f.param_start.to_u64() + pi]
             let bt = m.blk_params[b0.param_start.to_u64() + pi]
             if ft != bt {
-                fail AirError { code: 8, at: pi }
+                fail AirError { code: 8, at: b0.pos.to_u64() }
             }
         }
         // Populate block param types
@@ -313,24 +331,25 @@ pub fn verify(m: Module) -> Verified fails { AirError } {
             let blk = m.blocks[f.blk_start.to_u64() + bi]
             let cur_limit = blk.reg_base + blk.param_len
             if blk.inst_len == 0 {
-                fail AirError { code: 7, at: bi }
+                fail AirError { code: 7, at: blk.pos.to_u64() }
             }
             for ii in 0..blk.inst_len.to_u64() {
                 let inst = m.insts[blk.inst_start.to_u64() + ii]
+                let ip = inst.pos.to_u64()
                 match inst.op {
                     OpKind.ConstI => {
-                        if inst.a.to_u64() >= m.i64s.len() { fail AirError { code: 5, at: inst.dst.to_u64() } }
-                        reg_types[base + inst.dst.to_u64()] = TypeTag.I64
+                        if inst.a.to_u64() >= m.i64s.len() { fail AirError { code: 5, at: ip } }
+                        reg_types[base + inst.dst.to_u64()] = inst.ty
                         cur_limit = inst.dst + 1
                     },
                     OpKind.ConstU => {
-                        if inst.a.to_u64() >= m.u64s.len() { fail AirError { code: 5, at: inst.dst.to_u64() } }
-                        reg_types[base + inst.dst.to_u64()] = TypeTag.U64
+                        if inst.a.to_u64() >= m.u64s.len() { fail AirError { code: 5, at: ip } }
+                        reg_types[base + inst.dst.to_u64()] = inst.ty
                         cur_limit = inst.dst + 1
                     },
                     OpKind.ConstF => {
-                        if inst.a.to_u64() >= m.f64s.len() { fail AirError { code: 5, at: inst.dst.to_u64() } }
-                        reg_types[base + inst.dst.to_u64()] = TypeTag.F64
+                        if inst.a.to_u64() >= m.f64s.len() { fail AirError { code: 5, at: ip } }
+                        reg_types[base + inst.dst.to_u64()] = inst.ty
                         cur_limit = inst.dst + 1
                     },
                     OpKind.ConstQ => {
@@ -342,164 +361,222 @@ pub fn verify(m: Module) -> Verified fails { AirError } {
                         cur_limit = inst.dst + 1
                     },
                     OpKind.ConstS => {
-                        if inst.a.to_u64() >= m.str_starts.len() { fail AirError { code: 5, at: inst.dst.to_u64() } }
+                        if inst.a.to_u64() >= m.str_starts.len() { fail AirError { code: 5, at: ip } }
                         reg_types[base + inst.dst.to_u64()] = TypeTag.Ptr
                         cur_limit = inst.dst + 1
                     },
                     OpKind.Add | OpKind.Sub | OpKind.Mul | OpKind.Div => {
-                        let t1 = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let t2 = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                        let t1 = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let t2 = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                         if t1 != t2 || !is_numeric(t1) {
-                            fail AirError { code: 4, at: inst.dst.to_u64() }
+                            fail AirError { code: 4, at: ip }
                         }
                         reg_types[base + inst.dst.to_u64()] = t1
                         cur_limit = inst.dst + 1
                     },
                     OpKind.Rem | OpKind.And | OpKind.Or | OpKind.Xor | OpKind.Shl | OpKind.Shr => {
-                        let t1 = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let t2 = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        if t1 != t2 || !is_int(t1) {
-                            fail AirError { code: 4, at: inst.dst.to_u64() }
+                        let t1 = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let t2 = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let ok_bw = is_int(t1) || (t1 == TypeTag.V4I64 && inst.op != OpKind.Rem)
+                        if t1 != t2 || !ok_bw {
+                            fail AirError { code: 4, at: ip }
                         }
                         reg_types[base + inst.dst.to_u64()] = t1
                         cur_limit = inst.dst + 1
                     },
                     OpKind.Eq | OpKind.Ne => {
-                        let t1 = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let t2 = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                        let t1 = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let t2 = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                         if t1 != t2 || !is_eqable(t1) {
-                            fail AirError { code: 4, at: inst.dst.to_u64() }
+                            fail AirError { code: 4, at: ip }
                         }
                         reg_types[base + inst.dst.to_u64()] = TypeTag.Bool
                         cur_limit = inst.dst + 1
                     },
                     OpKind.Lt | OpKind.Gt => {
-                        let t1 = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let t2 = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        if t1 != t2 || !is_numeric(t1) {
-                            fail AirError { code: 4, at: inst.dst.to_u64() }
+                        let t1 = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let t2 = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        if t1 != t2 || !is_scalar_numeric(t1) {
+                            fail AirError { code: 4, at: ip }
                         }
                         reg_types[base + inst.dst.to_u64()] = TypeTag.Bool
                         cur_limit = inst.dst + 1
                     },
                     OpKind.Load => {
-                        let pt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let it = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                        let pt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let it = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                         if pt != TypeTag.Ptr || !is_int(it) || !is_value_type(inst.ty) {
-                            fail AirError { code: 4, at: inst.dst.to_u64() }
+                            fail AirError { code: 4, at: ip }
                         }
                         reg_types[base + inst.dst.to_u64()] = inst.ty
                         cur_limit = inst.dst + 1
                     },
                     OpKind.LoadByte => {
-                        let pt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let it = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                        let pt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let it = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                         if pt != TypeTag.Ptr || !is_int(it) {
-                            fail AirError { code: 4, at: inst.dst.to_u64() }
+                            fail AirError { code: 4, at: ip }
                         }
                         reg_types[base + inst.dst.to_u64()] = TypeTag.I64
                         cur_limit = inst.dst + 1
                     },
                     OpKind.PtrOff => {
-                        let pt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let it = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                        let pt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let it = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                         if pt != TypeTag.Ptr || !is_int(it) {
-                            fail AirError { code: 4, at: inst.dst.to_u64() }
+                            fail AirError { code: 4, at: ip }
                         }
                         reg_types[base + inst.dst.to_u64()] = TypeTag.Ptr
                         cur_limit = inst.dst + 1
                     },
+                    OpKind.Cast => {
+                        let st = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let dt = inst.ty
+                        let ok = if !is_value_type(st) || !is_value_type(dt) {
+                            false
+                        } else if st == dt {
+                            true
+                        } else if is_vec(st) || is_vec(dt) {
+                            false
+                        } else if is_int(st) && is_int(dt) {
+                            true
+                        } else if (is_int(st) && is_float(dt)) || (is_float(st) && is_int(dt)) || (is_float(st) && is_float(dt)) {
+                            true
+                        } else if (st == TypeTag.Bool && is_int(dt)) || (is_int(st) && dt == TypeTag.Bool) {
+                            true
+                        } else if (st == TypeTag.Ptr && is_int(dt)) || (is_int(st) && dt == TypeTag.Ptr) {
+                            true
+                        } else if st == TypeTag.Ptr && dt == TypeTag.Bool {
+                            true
+                        } else {
+                            false
+                        }
+                        if !ok {
+                            fail AirError { code: 4, at: ip }
+                        }
+                        reg_types[base + inst.dst.to_u64()] = dt
+                        cur_limit = inst.dst + 1
+                    },
+                    OpKind.Select => {
+                        let ct = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let tt = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let ft = check_reg(inst.c, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        if ct != TypeTag.Bool || tt != ft || !is_value_type(tt) {
+                            fail AirError { code: 4, at: ip }
+                        }
+                        reg_types[base + inst.dst.to_u64()] = tt
+                        cur_limit = inst.dst + 1
+                    },
                     OpKind.Store => {
-                        let pt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let it = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let vt = check_reg(inst.c, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                        let pt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let it = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let vt = check_reg(inst.c, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                         if pt != TypeTag.Ptr || !is_int(it) || !is_value_type(vt) {
-                            fail AirError { code: 4, at: inst.c.to_u64() }
+                            fail AirError { code: 4, at: ip }
                         }
                     },
                     OpKind.StoreByte => {
-                        let pt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let it = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        let vt = check_reg(inst.c, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                        let pt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let it = check_reg(inst.b, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        let vt = check_reg(inst.c, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                         if pt != TypeTag.Ptr || !is_int(it) || !is_int(vt) {
-                            fail AirError { code: 4, at: inst.c.to_u64() }
+                            fail AirError { code: 4, at: ip }
                         }
                     },
                     OpKind.Intrinsic => {
                         let id = inst.a
-                        let want_ret: TypeTag = match id {
-                            0 | 1 | 7 | 11 => TypeTag.Ptr,
-                            2 | 3 | 4 | 5 | 6 | 8 | 9 | 10 => TypeTag.I64,
-                            _ => fail AirError { code: 3, at: id.to_u64() },
-                        }
                         let want_arity: u32 = match id {
                             6 => 0,
-                            0 | 4 | 5 | 7 | 8 | 11 => 1,
-                            1 | 9 | 10 => 2,
-                            2 | 3 => 3,
-                            _ => 0,
+                            0 | 4 | 5 | 7 | 8 | 11 | 18 | 19 | 20 | 21 | 22 | 28 | 29 | 35 | 36 => 1,
+                            1 | 9 | 10 | 12 | 16 | 17 | 24 | 25 | 30 | 31 | 33 | 34 => 2,
+                            2 | 3 | 13 | 14 | 15 | 23 | 26 | 27 | 32 | 37 => 3,
+                            _ => fail AirError { code: 3, at: ip },
                         }
                         if inst.arg_len != want_arity {
-                            fail AirError { code: 6, at: id.to_u64() }
+                            fail AirError { code: 6, at: ip }
                         }
+                        let arg0_ty = TypeTag.Void
                         for ai in 0..inst.arg_len.to_u64() {
                             let r = m.args[inst.arg_start.to_u64() + ai]
-                            let got = check_reg(r, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                            let got = check_reg(r, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                            if ai == 0 { arg0_ty = got }
                             let ok_arg = match id {
                                 0 | 7 | 11 => is_int(got),
                                 1 => got == TypeTag.Ptr,
                                 2 | 3 => if ai == 0 { got == TypeTag.Ptr } else if ai == 1 { is_int(got) } else { got == TypeTag.Ptr },
                                 4 | 5 | 8 => got == TypeTag.Ptr,
-                                9 | 10 => if ai == 0 { got == TypeTag.Ptr } else { is_int(got) },
+                                9 | 10 | 12 | 24 | 25 | 30 | 31 => if ai == 0 { got == TypeTag.Ptr } else { is_int(got) },
+                                13 | 15 => if ai < 2 { got == TypeTag.Ptr } else { is_int(got) },
+                                14 | 26 | 27 => if ai == 0 { got == TypeTag.Ptr } else { is_int(got) },
+                                16 | 17 | 18 | 19 | 20 | 21 => got == TypeTag.I64 || got == TypeTag.U64,
+                                22 | 23 => got == TypeTag.F64,
+                                28 => got == TypeTag.I64 || got == TypeTag.U64,
+                                29 => got == TypeTag.F64,
+                                32 => if ai == 0 { got == TypeTag.Ptr } else if ai == 1 { is_int(got) } else { is_vec(got) },
+                                33 => if ai == 0 { got == TypeTag.V4I64 } else { is_int(got) },
+                                34 => if ai == 0 { got == TypeTag.V4F64 } else { is_int(got) },
+                                35 => got == TypeTag.V4I64,
+                                36 => got == TypeTag.V4F64,
+                                37 => got == TypeTag.V4F64,
                                 _ => false,
                             }
-                            if !ok_arg { fail AirError { code: 4, at: r.to_u64() } }
+                            if !ok_arg { fail AirError { code: 4, at: ip } }
+                        }
+                        let want_ret: TypeTag = match id {
+                            0 | 1 | 7 | 11 | 12 | 13 | 14 => TypeTag.Ptr,
+                            2 | 3 | 4 | 5 | 6 | 8 | 9 | 10 | 15 | 26 | 27 | 32 | 33 | 35 => TypeTag.I64,
+                            16 | 17 | 18 | 19 | 20 | 21 => arg0_ty,
+                            22 | 23 | 34 | 36 => TypeTag.F64,
+                            24 | 25 => TypeTag.U64,
+                            28 | 30 => TypeTag.V4I64,
+                            29 | 31 | 37 => TypeTag.V4F64,
+                            _ => fail AirError { code: 3, at: ip },
                         }
                         reg_types[base + inst.dst.to_u64()] = want_ret
                         cur_limit = inst.dst + 1
                     },
                     OpKind.Call => {
-                        if inst.a.to_u64() >= m.funcs.len() { fail AirError { code: 5, at: inst.a.to_u64() } }
+                        if inst.a.to_u64() >= m.funcs.len() { fail AirError { code: 5, at: ip } }
                         let callee = m.funcs[inst.a.to_u64()]
-                        if callee.ret == TypeTag.Void { fail AirError { code: 4, at: inst.a.to_u64() } }
-                        if inst.arg_len != callee.param_len { fail AirError { code: 6, at: inst.a.to_u64() } }
+                        if callee.ret == TypeTag.Void { fail AirError { code: 4, at: ip } }
+                        if inst.arg_len != callee.param_len { fail AirError { code: 6, at: ip } }
                         for ai in 0..inst.arg_len.to_u64() {
                             let r = m.args[inst.arg_start.to_u64() + ai]
-                            let got = check_reg(r, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                            let got = check_reg(r, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                             let want = m.fn_params[callee.param_start.to_u64() + ai]
-                            if got != want { fail AirError { code: 4, at: r.to_u64() } }
+                            if got != want { fail AirError { code: 4, at: ip } }
                         }
                         reg_types[base + inst.dst.to_u64()] = callee.ret
                         cur_limit = inst.dst + 1
                     },
                     OpKind.CallVoid => {
-                        if inst.a.to_u64() >= m.funcs.len() { fail AirError { code: 5, at: inst.a.to_u64() } }
+                        if inst.a.to_u64() >= m.funcs.len() { fail AirError { code: 5, at: ip } }
                         let callee = m.funcs[inst.a.to_u64()]
-                        if callee.ret != TypeTag.Void { fail AirError { code: 4, at: inst.a.to_u64() } }
-                        if inst.arg_len != callee.param_len { fail AirError { code: 6, at: inst.a.to_u64() } }
+                        if callee.ret != TypeTag.Void { fail AirError { code: 4, at: ip } }
+                        if inst.arg_len != callee.param_len { fail AirError { code: 6, at: ip } }
                         for ai in 0..inst.arg_len.to_u64() {
                             let r = m.args[inst.arg_start.to_u64() + ai]
-                            let got = check_reg(r, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                            let got = check_reg(r, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                             let want = m.fn_params[callee.param_start.to_u64() + ai]
-                            if got != want { fail AirError { code: 4, at: r.to_u64() } }
+                            if got != want { fail AirError { code: 4, at: ip } }
                         }
                     },
                     OpKind.Jump => {
-                        check_block_args(m, f, inst.a, inst.arg_start, inst.arg_len, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                        check_block_args(m, f, inst.a, inst.arg_start, inst.arg_len, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                     },
                     OpKind.Branch => {
-                        let ct = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        if ct != TypeTag.Bool { fail AirError { code: 4, at: inst.a.to_u64() } }
-                        check_block_args(m, f, inst.b, inst.arg_start, inst.arg_len, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        check_block_args(m, f, inst.c, inst.alt_start, inst.alt_len, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
+                        let ct = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        if ct != TypeTag.Bool { fail AirError { code: 4, at: ip } }
+                        check_block_args(m, f, inst.b, inst.arg_start, inst.arg_len, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        check_block_args(m, f, inst.c, inst.alt_start, inst.alt_len, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
                     },
                     OpKind.Ret => {
-                        if f.ret == TypeTag.Void { fail AirError { code: 4, at: fi } }
-                        let rt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of())?
-                        if rt != f.ret { fail AirError { code: 4, at: inst.a.to_u64() } }
+                        if f.ret == TypeTag.Void { fail AirError { code: 4, at: ip } }
+                        let rt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        if rt != f.ret { fail AirError { code: 4, at: ip } }
                     },
                     OpKind.RetVoid => {
-                        if f.ret != TypeTag.Void { fail AirError { code: 4, at: fi } }
+                        if f.ret != TypeTag.Void { fail AirError { code: 4, at: ip } }
                     },
                 }
             }

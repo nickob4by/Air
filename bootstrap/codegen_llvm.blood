@@ -8,7 +8,46 @@ priv fn llvm_ty(t: TypeTag) -> str {
         TypeTag.Bool => "i1",
         TypeTag.Ptr => "ptr",
         TypeTag.Void => "void",
+        TypeTag.U8 => "i8",
+        TypeTag.I32 => "i32",
+        TypeTag.U32 => "i32",
+        TypeTag.F32 => "float",
+        TypeTag.V4I64 => "<4 x i64>",
+        TypeTag.V4F64 => "<4 x double>",
     }
+}
+
+priv fn ty_width_bytes(t: TypeTag) -> u64 {
+    match t {
+        TypeTag.Bool | TypeTag.U8 => 1,
+        TypeTag.I32 | TypeTag.U32 | TypeTag.F32 => 4,
+        TypeTag.V4I64 | TypeTag.V4F64 => 32,
+        _ => 8,
+    }
+}
+
+priv fn int_bits(t: TypeTag) -> u64 {
+    match t {
+        TypeTag.U8 => 8,
+        TypeTag.I32 | TypeTag.U32 => 32,
+        _ => 64,
+    }
+}
+
+priv fn is_ty_int(t: TypeTag) -> bool {
+    t == TypeTag.I64 || t == TypeTag.U64 || t == TypeTag.U8 || t == TypeTag.I32 || t == TypeTag.U32
+}
+
+priv fn is_ty_unsigned(t: TypeTag) -> bool {
+    t == TypeTag.U64 || t == TypeTag.U8 || t == TypeTag.U32
+}
+
+priv fn is_ty_float(t: TypeTag) -> bool {
+    t == TypeTag.F64 || t == TypeTag.F32
+}
+
+priv fn is_ty_fp_like(t: TypeTag) -> bool {
+    t == TypeTag.F64 || t == TypeTag.F32 || t == TypeTag.V4F64
 }
 
 priv fn push_str(mut out: std.bytes.Bytes, s: str) {
@@ -37,8 +76,14 @@ priv fn compute_pure(m: Module) -> Vec<bool> {
         for bi in 0..f.blk_len.to_u64() {
             let blk = m.blocks[f.blk_start.to_u64() + bi]
             for ii in 0..blk.inst_len.to_u64() {
-                let op = m.insts[blk.inst_start.to_u64() + ii].op
-                if op == OpKind.Load || op == OpKind.LoadByte || op == OpKind.Store || op == OpKind.StoreByte || op == OpKind.Intrinsic {
+                let inst = m.insts[blk.inst_start.to_u64() + ii]
+                let op = inst.op
+                let impure_intr = op == OpKind.Intrinsic && !(
+                    (inst.a >= 16 && inst.a <= 23) ||
+                    inst.a == 28 || inst.a == 29 ||
+                    (inst.a >= 33 && inst.a <= 37)
+                )
+                if op == OpKind.Load || op == OpKind.LoadByte || op == OpKind.Store || op == OpKind.StoreByte || impure_intr {
                     pure[fi] = false
                 }
             }
@@ -92,7 +137,22 @@ priv fn emit_intrinsic_decls(mut out: std.bytes.Bytes) {
     out.push_str("@__air_argv = internal global ptr null\n")
     out.push_str("declare ptr @malloc(i64) nounwind\n")
     out.push_str("declare ptr @calloc(i64, i64) nounwind\n")
+    out.push_str("declare ptr @realloc(ptr, i64) nounwind\n")
     out.push_str("declare void @free(ptr) nounwind\n")
+    out.push_str("declare i32 @memcmp(ptr, ptr, i64) nounwind readonly\n")
+    out.push_str("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1) nounwind\n")
+    out.push_str("declare void @llvm.memset.p0.i64(ptr, i8, i64, i1) nounwind\n")
+    out.push_str("declare i64 @llvm.fshl.i64(i64, i64, i64) nounwind memory(none)\n")
+    out.push_str("declare i64 @llvm.fshr.i64(i64, i64, i64) nounwind memory(none)\n")
+    out.push_str("declare i64 @llvm.bswap.i64(i64) nounwind memory(none)\n")
+    out.push_str("declare i64 @llvm.cttz.i64(i64, i1) nounwind memory(none)\n")
+    out.push_str("declare i64 @llvm.ctlz.i64(i64, i1) nounwind memory(none)\n")
+    out.push_str("declare i64 @llvm.ctpop.i64(i64) nounwind memory(none)\n")
+    out.push_str("declare double @llvm.sqrt.f64(double) nounwind memory(none)\n")
+    out.push_str("declare double @llvm.fma.f64(double, double, double) nounwind memory(none)\n")
+    out.push_str("declare i64 @llvm.vector.reduce.add.v4i64(<4 x i64>) nounwind memory(none)\n")
+    out.push_str("declare double @llvm.vector.reduce.fadd.v4f64(double, <4 x double>) nounwind memory(none)\n")
+    out.push_str("declare <4 x double> @llvm.fma.v4f64(<4 x double>, <4 x double>, <4 x double>) nounwind memory(none)\n")
     out.push_str("declare ptr @fopen(ptr, ptr) nounwind\n")
     out.push_str("declare i64 @fread(ptr, i64, i64, ptr) nounwind\n")
     out.push_str("declare i64 @fwrite(ptr, i64, i64, ptr) nounwind\n")
@@ -136,12 +196,39 @@ priv fn emit_str_globals(m: Module, mut out: std.bytes.Bytes) {
     }
 }
 
-priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likely: bool, mut used_unlikely: bool, mut out: std.bytes.Bytes) {
+priv fn emit_guard_decls(mut out: std.bytes.Bytes) {
+    out.push_str("declare void @llvm.trap() noreturn nounwind\n")
+    out.push_str("declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64) nounwind\n")
+    out.push_str("declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64) nounwind\n")
+    out.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64) nounwind\n")
+    out.push_str("declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64) nounwind\n")
+    out.push_str("declare { i64, i1 } @llvm.usub.with.overflow.i64(i64, i64) nounwind\n")
+    out.push_str("declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64) nounwind\n")
+    out.push_str("@__air_g_n = internal global i64 0\n")
+    out.push_str("@__air_g_p = internal global [4096 x ptr] zeroinitializer\n")
+    out.push_str("@__air_g_l = internal global [4096 x i64] zeroinitializer\n")
+    out.push_str("@__air_g_s = internal global [4096 x i8] zeroinitializer\n")
+    out.push_str("define internal i64 @__air_g_sadd(i64 %a, i64 %b) nounwind { %r = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %a, i64 %b) %v = extractvalue { i64, i1 } %r, 0 %o = extractvalue { i64, i1 } %r, 1 br i1 %o, label %t, label %k\nt:\n call void @llvm.trap()\n unreachable\nk:\n ret i64 %v\n}\n")
+    out.push_str("define internal i64 @__air_g_ssub(i64 %a, i64 %b) nounwind { %r = call { i64, i1 } @llvm.ssub.with.overflow.i64(i64 %a, i64 %b) %v = extractvalue { i64, i1 } %r, 0 %o = extractvalue { i64, i1 } %r, 1 br i1 %o, label %t, label %k\nt:\n call void @llvm.trap()\n unreachable\nk:\n ret i64 %v\n}\n")
+    out.push_str("define internal i64 @__air_g_smul(i64 %a, i64 %b) nounwind { %r = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %a, i64 %b) %v = extractvalue { i64, i1 } %r, 0 %o = extractvalue { i64, i1 } %r, 1 br i1 %o, label %t, label %k\nt:\n call void @llvm.trap()\n unreachable\nk:\n ret i64 %v\n}\n")
+    out.push_str("define internal i64 @__air_g_uadd(i64 %a, i64 %b) nounwind { %r = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %a, i64 %b) %v = extractvalue { i64, i1 } %r, 0 %o = extractvalue { i64, i1 } %r, 1 br i1 %o, label %t, label %k\nt:\n call void @llvm.trap()\n unreachable\nk:\n ret i64 %v\n}\n")
+    out.push_str("define internal i64 @__air_g_usub(i64 %a, i64 %b) nounwind { %r = call { i64, i1 } @llvm.usub.with.overflow.i64(i64 %a, i64 %b) %v = extractvalue { i64, i1 } %r, 0 %o = extractvalue { i64, i1 } %r, 1 br i1 %o, label %t, label %k\nt:\n call void @llvm.trap()\n unreachable\nk:\n ret i64 %v\n}\n")
+    out.push_str("define internal i64 @__air_g_umul(i64 %a, i64 %b) nounwind { %r = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %a, i64 %b) %v = extractvalue { i64, i1 } %r, 0 %o = extractvalue { i64, i1 } %r, 1 br i1 %o, label %t, label %k\nt:\n call void @llvm.trap()\n unreachable\nk:\n ret i64 %v\n}\n")
+    out.push_str("define internal i64 @__air_g_sdiv(i64 %a, i64 %b) nounwind { %z = icmp eq i64 %b, 0 %m1 = icmp eq i64 %b, -1 %mn = icmp eq i64 %a, -9223372036854775808 %ov = and i1 %m1, %mn %bad = or i1 %z, %ov br i1 %bad, label %t, label %k\nt:\n call void @llvm.trap()\n unreachable\nk:\n %v = sdiv i64 %a, %b\n ret i64 %v\n}\n")
+    out.push_str("define internal i64 @__air_g_udiv(i64 %a, i64 %b) nounwind { %z = icmp eq i64 %b, 0 br i1 %z, label %t, label %k\nt:\n call void @llvm.trap()\n unreachable\nk:\n %v = udiv i64 %a, %b\n ret i64 %v\n}\n")
+    out.push_str("define internal i64 @__air_g_srem(i64 %a, i64 %b) nounwind { %z = icmp eq i64 %b, 0 %m1 = icmp eq i64 %b, -1 %mn = icmp eq i64 %a, -9223372036854775808 %ov = and i1 %m1, %mn %bad = or i1 %z, %ov br i1 %bad, label %t, label %k\nt:\n call void @llvm.trap()\n unreachable\nk:\n %v = srem i64 %a, %b\n ret i64 %v\n}\n")
+    out.push_str("define internal i64 @__air_g_urem(i64 %a, i64 %b) nounwind { %z = icmp eq i64 %b, 0 br i1 %z, label %t, label %k\nt:\n call void @llvm.trap()\n unreachable\nk:\n %v = urem i64 %a, %b\n ret i64 %v\n}\n")
+    out.push_str("define internal ptr @__air_g_reg(ptr %p, i64 %n) nounwind {\nentry:\n %ok = icmp ne ptr %p, null\n br i1 %ok, label %go, label %done\ngo:\n %cnt = load i64, ptr @__air_g_n\n br label %lp\nlp:\n %i = phi i64 [ 0, %go ], [ %ni, %nx ]\n %lt = icmp ult i64 %i, %cnt\n br i1 %lt, label %bd, label %add\nbd:\n %sp = getelementptr inbounds [4096 x ptr], ptr @__air_g_p, i64 0, i64 %i\n %cp = load ptr, ptr %sp\n %eq = icmp eq ptr %cp, %p\n br i1 %eq, label %upd, label %nx\nupd:\n %sl = getelementptr inbounds [4096 x i64], ptr @__air_g_l, i64 0, i64 %i\n store i64 %n, ptr %sl\n %ss = getelementptr inbounds [4096 x i8], ptr @__air_g_s, i64 0, i64 %i\n store i8 1, ptr %ss\n br label %done\nnx:\n %ni = add i64 %i, 1\n br label %lp\nadd:\n %fit = icmp ult i64 %cnt, 4096\n br i1 %fit, label %ins, label %done\nins:\n %ip = getelementptr inbounds [4096 x ptr], ptr @__air_g_p, i64 0, i64 %cnt\n store ptr %p, ptr %ip\n %il = getelementptr inbounds [4096 x i64], ptr @__air_g_l, i64 0, i64 %cnt\n store i64 %n, ptr %il\n %is = getelementptr inbounds [4096 x i8], ptr @__air_g_s, i64 0, i64 %cnt\n store i8 1, ptr %is\n %nc = add i64 %cnt, 1\n store i64 %nc, ptr @__air_g_n\n br label %done\ndone:\n ret ptr %p\n}\n")
+    out.push_str("define internal void @__air_g_free(ptr %p) nounwind {\nentry:\n %ok = icmp ne ptr %p, null\n br i1 %ok, label %go, label %done\ngo:\n %cnt = load i64, ptr @__air_g_n\n br label %lp\nlp:\n %i = phi i64 [ 0, %go ], [ %ni, %nx ]\n %lt = icmp ult i64 %i, %cnt\n br i1 %lt, label %bd, label %done\nbd:\n %sp = getelementptr inbounds [4096 x ptr], ptr @__air_g_p, i64 0, i64 %i\n %cp = load ptr, ptr %sp\n %eq = icmp eq ptr %cp, %p\n br i1 %eq, label %hit, label %nx\nhit:\n %ss = getelementptr inbounds [4096 x i8], ptr @__air_g_s, i64 0, i64 %i\n %st = load i8, ptr %ss\n %df = icmp eq i8 %st, 2\n br i1 %df, label %trap, label %mk\nmk:\n store i8 2, ptr %ss\n br label %done\nnx:\n %ni = add i64 %i, 1\n br label %lp\ntrap:\n call void @llvm.trap()\n unreachable\ndone:\n ret void\n}\n")
+    out.push_str("define internal void @__air_g_chk(ptr %p, i64 %off, i64 %w) nounwind {\nentry:\n %ok = icmp ne ptr %p, null\n br i1 %ok, label %go, label %trap\ngo:\n %cnt = load i64, ptr @__air_g_n\n br label %lp\nlp:\n %i = phi i64 [ 0, %go ], [ %ni, %nx ]\n %lt = icmp ult i64 %i, %cnt\n br i1 %lt, label %bd, label %done\nbd:\n %sp = getelementptr inbounds [4096 x ptr], ptr @__air_g_p, i64 0, i64 %i\n %cp = load ptr, ptr %sp\n %eq = icmp eq ptr %cp, %p\n br i1 %eq, label %hit, label %nx\nhit:\n %ss = getelementptr inbounds [4096 x i8], ptr @__air_g_s, i64 0, i64 %i\n %st = load i8, ptr %ss\n %uaf = icmp eq i8 %st, 2\n br i1 %uaf, label %trap, label %bnd\nbnd:\n %sl = getelementptr inbounds [4096 x i64], ptr @__air_g_l, i64 0, i64 %i\n %sz = load i64, ptr %sl\n %neg = icmp slt i64 %off, 0\n %end = add i64 %off, %w\n %ov = icmp ult i64 %end, %off\n %oob = icmp ugt i64 %end, %sz\n %b1 = or i1 %neg, %ov\n %b2 = or i1 %b1, %oob\n br i1 %b2, label %trap, label %done\nnx:\n %ni = add i64 %i, 1\n br label %lp\ntrap:\n call void @llvm.trap()\n unreachable\ndone:\n ret void\n}\n\n")
+}
+
+priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, guard: bool, emit_main: bool, mut used_likely: bool, mut used_unlikely: bool, mut out: std.bytes.Bytes) {
     let f = m.funcs[fi]
     let base = v.fn_reg_base[fi].to_u64()
     let n_blks = f.blk_len.to_u64()
 
-    out.push_str("define ")
+    out.push_str(if emit_main { "define internal " } else { "define " })
     out.push_str(llvm_ty(f.ret))
     out.push_str(" @f")
     out.push_u64(fi)
@@ -156,9 +243,9 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
         out.push_str(" %r")
         out.push_u64(pi)
     }
-    out.push_str(") nounwind")
-    if is_pure {
-        out.push_str(" memory(none)")
+    out.push_str(if emit_main { ") unnamed_addr nounwind" } else { ") nounwind" })
+    if is_pure && !guard {
+        out.push_str(" memory(none) nofree nosync")
     }
     out.push_str(" {\n")
 
@@ -232,23 +319,33 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
                 OpKind.ConstI => {
                     out.push_str("  ")
                     push_reg(mut out, inst.dst)
-                    out.push_str(" = add i64 0, ")
+                    out.push_str(" = add ")
+                    out.push_str(llvm_ty(inst.ty))
+                    out.push_str(" 0, ")
                     out.push_i64(m.i64s[inst.a.to_u64()])
                     out.push_str("\n")
                 },
                 OpKind.ConstU => {
                     out.push_str("  ")
                     push_reg(mut out, inst.dst)
-                    out.push_str(" = add i64 0, ")
+                    out.push_str(" = add ")
+                    out.push_str(llvm_ty(inst.ty))
+                    out.push_str(" 0, ")
                     out.push_u64(m.u64s[inst.a.to_u64()])
                     out.push_str("\n")
                 },
                 OpKind.ConstF => {
                     out.push_str("  ")
                     push_reg(mut out, inst.dst)
-                    out.push_str(" = fadd double 0.0, ")
-                    push_f64_lit(mut out, m.f64s[inst.a.to_u64()])
-                    out.push_str("\n")
+                    if inst.ty == TypeTag.F32 {
+                        out.push_str(" = fptrunc double ")
+                        push_f64_lit(mut out, m.f64s[inst.a.to_u64()])
+                        out.push_str(" to float\n")
+                    } else {
+                        out.push_str(" = fadd double 0.0, ")
+                        push_f64_lit(mut out, m.f64s[inst.a.to_u64()])
+                        out.push_str("\n")
+                    }
                 },
                 OpKind.ConstQ => {
                     out.push_str("  ")
@@ -272,8 +369,31 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
                 OpKind.Add | OpKind.Sub | OpKind.Mul | OpKind.Div | OpKind.Rem |
                 OpKind.And | OpKind.Or | OpKind.Xor | OpKind.Shl | OpKind.Shr => {
                     let rt = v.reg_types[base + inst.dst.to_u64()]
-                    let is_f = rt == TypeTag.F64
-                    let is_u = rt == TypeTag.U64
+                    let is_f = is_ty_fp_like(rt)
+                    let is_u = is_ty_unsigned(rt)
+                    let guard_arith = guard && (rt == TypeTag.I64 || rt == TypeTag.U64) && (
+                        inst.op == OpKind.Add || inst.op == OpKind.Sub ||
+                        inst.op == OpKind.Mul || inst.op == OpKind.Div || inst.op == OpKind.Rem
+                    )
+                    if guard_arith {
+                        let gfn = match inst.op {
+                            OpKind.Add => if is_u { "@__air_g_uadd" } else { "@__air_g_sadd" },
+                            OpKind.Sub => if is_u { "@__air_g_usub" } else { "@__air_g_ssub" },
+                            OpKind.Mul => if is_u { "@__air_g_umul" } else { "@__air_g_smul" },
+                            OpKind.Div => if is_u { "@__air_g_udiv" } else { "@__air_g_sdiv" },
+                            _ => if is_u { "@__air_g_urem" } else { "@__air_g_srem" },
+                        }
+                        out.push_str("  ")
+                        push_reg(mut out, inst.dst)
+                        out.push_str(" = call i64 ")
+                        out.push_str(gfn)
+                        out.push_str("(i64 ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(", i64 ")
+                        push_reg(mut out, inst.b)
+                        out.push_str(")\n")
+                        continue
+                    }
                     let fast_flag = (inst.flags & 1) != 0
                     let mnem = match inst.op {
                         OpKind.Add => if is_f { "fadd" } else { "add" },
@@ -312,8 +432,8 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
                 },
                 OpKind.Eq | OpKind.Ne | OpKind.Lt | OpKind.Gt => {
                     let lt = v.reg_types[base + inst.a.to_u64()]
-                    let is_f = lt == TypeTag.F64
-                    let is_u = lt == TypeTag.U64
+                    let is_f = is_ty_float(lt)
+                    let is_u = is_ty_unsigned(lt)
                     out.push_str("  ")
                     push_reg(mut out, inst.dst)
                     if is_f {
@@ -345,6 +465,22 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
                 },
                 OpKind.Load => {
                     let et = llvm_ty(inst.ty)
+                    if guard {
+                        let w: u64 = ty_width_bytes(inst.ty)
+                        out.push_str("  %tg")
+                        out.push_u64(tmp_id)
+                        out.push_str(" = mul i64 ")
+                        push_reg(mut out, inst.b)
+                        out.push_str(", ")
+                        out.push_u64(w)
+                        out.push_str("\n  call void @__air_g_chk(ptr ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(", i64 %tg")
+                        out.push_u64(tmp_id)
+                        out.push_str(", i64 ")
+                        out.push_u64(w)
+                        out.push_str(")\n")
+                    }
                     out.push_str("  %t")
                     out.push_u64(tmp_id)
                     out.push_str(" = getelementptr inbounds ")
@@ -363,6 +499,13 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
                     tmp_id += 1
                 },
                 OpKind.LoadByte => {
+                    if guard {
+                        out.push_str("  call void @__air_g_chk(ptr ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(", i64 ")
+                        push_reg(mut out, inst.b)
+                        out.push_str(", i64 1)\n")
+                    }
                     out.push_str("  %t")
                     out.push_u64(tmp_id)
                     out.push_str(" = getelementptr inbounds i8, ptr ")
@@ -389,8 +532,136 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
                     push_reg(mut out, inst.b)
                     out.push_str("\n")
                 },
+                OpKind.Cast => {
+                    let st = v.reg_types[base + inst.a.to_u64()]
+                    let dt = inst.ty
+                    out.push_str("  ")
+                    push_reg(mut out, inst.dst)
+                    if st == dt || (is_ty_int(st) && is_ty_int(dt) && int_bits(st) == int_bits(dt)) {
+                        if dt == TypeTag.F64 {
+                            out.push_str(" = fadd double 0.0, ")
+                        } else if dt == TypeTag.F32 {
+                            out.push_str(" = fadd float 0.0, ")
+                        } else if dt == TypeTag.Bool {
+                            out.push_str(" = or i1 false, ")
+                        } else if dt == TypeTag.Ptr {
+                            out.push_str(" = getelementptr i8, ptr ")
+                            push_reg(mut out, inst.a)
+                            out.push_str(", i64 0\n")
+                            continue
+                        } else if dt == TypeTag.V4I64 {
+                            out.push_str(" = add <4 x i64> zeroinitializer, ")
+                        } else if dt == TypeTag.V4F64 {
+                            out.push_str(" = fadd <4 x double> zeroinitializer, ")
+                        } else {
+                            out.push_str(" = add ")
+                            out.push_str(llvm_ty(dt))
+                            out.push_str(" 0, ")
+                        }
+                        push_reg(mut out, inst.a)
+                        out.push_str("\n")
+                    } else if is_ty_int(st) && is_ty_int(dt) {
+                        let sb = int_bits(st)
+                        let db = int_bits(dt)
+                        let op_s = if db < sb { "trunc" } else if is_ty_unsigned(st) { "zext" } else { "sext" }
+                        out.push_str(" = ")
+                        out.push_str(op_s)
+                        out.push_str(" ")
+                        out.push_str(llvm_ty(st))
+                        out.push_str(" ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(" to ")
+                        out.push_str(llvm_ty(dt))
+                        out.push_str("\n")
+                    } else if is_ty_int(st) && is_ty_float(dt) {
+                        out.push_str(if is_ty_unsigned(st) { " = uitofp " } else { " = sitofp " })
+                        out.push_str(llvm_ty(st))
+                        out.push_str(" ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(" to ")
+                        out.push_str(llvm_ty(dt))
+                        out.push_str("\n")
+                    } else if is_ty_float(st) && is_ty_int(dt) {
+                        out.push_str(if is_ty_unsigned(dt) { " = fptoui " } else { " = fptosi " })
+                        out.push_str(llvm_ty(st))
+                        out.push_str(" ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(" to ")
+                        out.push_str(llvm_ty(dt))
+                        out.push_str("\n")
+                    } else if st == TypeTag.F32 && dt == TypeTag.F64 {
+                        out.push_str(" = fpext float ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(" to double\n")
+                    } else if st == TypeTag.F64 && dt == TypeTag.F32 {
+                        out.push_str(" = fptrunc double ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(" to float\n")
+                    } else if st == TypeTag.Bool && is_ty_int(dt) {
+                        out.push_str(" = zext i1 ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(" to ")
+                        out.push_str(llvm_ty(dt))
+                        out.push_str("\n")
+                    } else if is_ty_int(st) && dt == TypeTag.Bool {
+                        out.push_str(" = icmp ne ")
+                        out.push_str(llvm_ty(st))
+                        out.push_str(" ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(", 0\n")
+                    } else if st == TypeTag.Ptr && is_ty_int(dt) {
+                        out.push_str(" = ptrtoint ptr ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(" to ")
+                        out.push_str(llvm_ty(dt))
+                        out.push_str("\n")
+                    } else if is_ty_int(st) && dt == TypeTag.Ptr {
+                        out.push_str(" = inttoptr ")
+                        out.push_str(llvm_ty(st))
+                        out.push_str(" ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(" to ptr\n")
+                    } else {
+                        out.push_str(" = icmp ne ptr ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(", null\n")
+                    }
+                },
+                OpKind.Select => {
+                    let vt = llvm_ty(v.reg_types[base + inst.b.to_u64()])
+                    out.push_str("  ")
+                    push_reg(mut out, inst.dst)
+                    out.push_str(" = select i1 ")
+                    push_reg(mut out, inst.a)
+                    out.push_str(", ")
+                    out.push_str(vt)
+                    out.push_str(" ")
+                    push_reg(mut out, inst.b)
+                    out.push_str(", ")
+                    out.push_str(vt)
+                    out.push_str(" ")
+                    push_reg(mut out, inst.c)
+                    out.push_str("\n")
+                },
                 OpKind.Store => {
                     let vt = llvm_ty(v.reg_types[base + inst.c.to_u64()])
+                    if guard {
+                        let vt_tag = v.reg_types[base + inst.c.to_u64()]
+                        let w: u64 = ty_width_bytes(vt_tag)
+                        out.push_str("  %tg")
+                        out.push_u64(tmp_id)
+                        out.push_str(" = mul i64 ")
+                        push_reg(mut out, inst.b)
+                        out.push_str(", ")
+                        out.push_u64(w)
+                        out.push_str("\n  call void @__air_g_chk(ptr ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(", i64 %tg")
+                        out.push_u64(tmp_id)
+                        out.push_str(", i64 ")
+                        out.push_u64(w)
+                        out.push_str(")\n")
+                    }
                     out.push_str("  %t")
                     out.push_u64(tmp_id)
                     out.push_str(" = getelementptr inbounds ")
@@ -409,6 +680,13 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
                     tmp_id += 1
                 },
                 OpKind.StoreByte => {
+                    if guard {
+                        out.push_str("  call void @__air_g_chk(ptr ")
+                        push_reg(mut out, inst.a)
+                        out.push_str(", i64 ")
+                        push_reg(mut out, inst.b)
+                        out.push_str(", i64 1)\n")
+                    }
                     out.push_str("  %t")
                     out.push_u64(tmp_id)
                     out.push_str(" = getelementptr inbounds i8, ptr ")
@@ -431,11 +709,26 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
                     let as_ = inst.arg_start.to_u64()
                     match id {
                         0 => {
-                            out.push_str("  ")
-                            push_reg(mut out, inst.dst)
-                            out.push_str(" = call ptr @malloc(i64 ")
-                            push_reg(mut out, m.args[as_])
-                            out.push_str(")\n")
+                            if guard {
+                                out.push_str("  %tg")
+                                out.push_u64(tmp_id)
+                                out.push_str(" = call ptr @malloc(i64 ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(")\n  ")
+                                push_reg(mut out, inst.dst)
+                                out.push_str(" = call ptr @__air_g_reg(ptr %tg")
+                                out.push_u64(tmp_id)
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(")\n")
+                                tmp_id += 1
+                            } else {
+                                out.push_str("  ")
+                                push_reg(mut out, inst.dst)
+                                out.push_str(" = call ptr @malloc(i64 ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(")\n")
+                            }
                         },
                         1 => {
                             out.push_str("  ")
@@ -505,13 +798,407 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, mut used_likel
                             out.push_str(")\n")
                         },
                         11 => {
+                            if guard {
+                                out.push_str("  %tg")
+                                out.push_u64(tmp_id)
+                                out.push_str(" = call ptr @calloc(i64 ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 1)\n  ")
+                                push_reg(mut out, inst.dst)
+                                out.push_str(" = call ptr @__air_g_reg(ptr %tg")
+                                out.push_u64(tmp_id)
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(")\n")
+                                tmp_id += 1
+                            } else {
+                                out.push_str("  ")
+                                push_reg(mut out, inst.dst)
+                                out.push_str(" = call ptr @calloc(i64 ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 1)\n")
+                            }
+                        },
+                        12 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_free(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(")\n  %tg")
+                                out.push_u64(tmp_id)
+                                out.push_str(" = call ptr @realloc(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(")\n  ")
+                                push_reg(mut out, inst.dst)
+                                out.push_str(" = call ptr @__air_g_reg(ptr %tg")
+                                out.push_u64(tmp_id)
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(")\n")
+                                tmp_id += 1
+                            } else {
+                                out.push_str("  ")
+                                push_reg(mut out, inst.dst)
+                                out.push_str(" = call ptr @realloc(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(")\n")
+                            }
+                        },
+                        13 => {
+                            out.push_str("  call void @llvm.memcpy.p0.p0.i64(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", ptr ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(", i1 false)\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = getelementptr i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 0\n")
+                        },
+                        14 => {
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = trunc i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(" to i8\n  call void @llvm.memset.p0.i64(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i8 %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(", i1 false)\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = getelementptr i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 0\n")
+                            tmp_id += 1
+                        },
+                        15 => {
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = call i32 @memcmp(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", ptr ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(")\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = sext i32 %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" to i64\n")
+                            tmp_id += 1
+                        },
+                        16 => {
                             out.push_str("  ")
                             push_reg(mut out, inst.dst)
-                            out.push_str(" = call ptr @calloc(i64 ")
+                            out.push_str(" = call i64 @llvm.fshl.i64(i64 ")
                             push_reg(mut out, m.args[as_])
-                            out.push_str(", i64 1)\n")
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(")\n")
+                        },
+                        17 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @llvm.fshr.i64(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(")\n")
+                        },
+                        18 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @llvm.bswap.i64(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        19 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @llvm.cttz.i64(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i1 false)\n")
+                        },
+                        20 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @llvm.ctlz.i64(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i1 false)\n")
+                        },
+                        21 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @llvm.ctpop.i64(i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        22 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call double @llvm.sqrt.f64(double ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        23 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call double @llvm.fma.f64(double ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", double ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(", double ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(")\n")
+                        },
+                        24 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_chk(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(", i64 8)\n")
+                            }
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = getelementptr inbounds i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = load i64, ptr %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(", align 1\n")
+                            tmp_id += 1
+                        },
+                        25 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_chk(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(", i64 4)\n")
+                            }
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = getelementptr inbounds i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n  %tu")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = load i32, ptr %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(", align 1\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = zext i32 %tu")
+                            out.push_u64(tmp_id)
+                            out.push_str(" to i64\n")
+                            tmp_id += 1
+                        },
+                        26 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_chk(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(", i64 8)\n")
+                            }
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = getelementptr inbounds i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n  store i64 ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(", ptr %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(", align 1\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = add i64 0, 0\n")
+                            tmp_id += 1
+                        },
+                        27 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_chk(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(", i64 4)\n")
+                            }
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = getelementptr inbounds i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n  %tu")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = trunc i64 ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(" to i32\n  store i32 %tu")
+                            out.push_u64(tmp_id)
+                            out.push_str(", ptr %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(", align 1\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = add i64 0, 0\n")
+                            tmp_id += 1
+                        },
+                        28 => {
+                            out.push_str("  %tv")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = insertelement <4 x i64> poison, i64 ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i32 0\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = shufflevector <4 x i64> %tv")
+                            out.push_u64(tmp_id)
+                            out.push_str(", <4 x i64> poison, <4 x i32> zeroinitializer\n")
+                            tmp_id += 1
+                        },
+                        29 => {
+                            out.push_str("  %tv")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = insertelement <4 x double> poison, double ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i32 0\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = shufflevector <4 x double> %tv")
+                            out.push_u64(tmp_id)
+                            out.push_str(", <4 x double> poison, <4 x i32> zeroinitializer\n")
+                            tmp_id += 1
+                        },
+                        30 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_chk(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(", i64 32)\n")
+                            }
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = getelementptr inbounds i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = load <4 x i64>, ptr %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(", align 1\n")
+                            tmp_id += 1
+                        },
+                        31 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_chk(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(", i64 32)\n")
+                            }
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = getelementptr inbounds i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = load <4 x double>, ptr %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(", align 1\n")
+                            tmp_id += 1
+                        },
+                        32 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_chk(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(", i64 ")
+                                push_reg(mut out, m.args[as_ + 1])
+                                out.push_str(", i64 32)\n")
+                            }
+                            let vt = llvm_ty(v.reg_types[base + m.args[as_ + 2].to_u64()])
+                            out.push_str("  %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(" = getelementptr inbounds i8, ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n  store ")
+                            out.push_str(vt)
+                            out.push_str(" ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(", ptr %t")
+                            out.push_u64(tmp_id)
+                            out.push_str(", align 1\n  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = add i64 0, 0\n")
+                            tmp_id += 1
+                        },
+                        33 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = extractelement <4 x i64> ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n")
+                        },
+                        34 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = extractelement <4 x double> ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str("\n")
+                        },
+                        35 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @llvm.vector.reduce.add.v4i64(<4 x i64> ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        36 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call double @llvm.vector.reduce.fadd.v4f64(double -0.0, <4 x double> ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(")\n")
+                        },
+                        37 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call <4 x double> @llvm.fma.v4f64(<4 x double> ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", <4 x double> ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(", <4 x double> ")
+                            push_reg(mut out, m.args[as_ + 2])
+                            out.push_str(")\n")
                         },
                         8 => {
+                            if guard {
+                                out.push_str("  call void @__air_g_free(ptr ")
+                                push_reg(mut out, m.args[as_])
+                                out.push_str(")\n")
+                            }
                             out.push_str("  call void @free(ptr ")
                             push_reg(mut out, m.args[as_])
                             out.push_str(")\n  ")
@@ -831,19 +1518,28 @@ priv fn emit_main_wrapper(m: Module, cli_mode: bool, mut out: std.bytes.Bytes) {
 }
 
 pub fn emit_llvm(m: Module, v: Verified, emit_main: bool) -> str fails { std.Malformed } {
+    emit_llvm_opts(m, v, emit_main, false)?
+}
+
+pub fn emit_llvm_opts(m: Module, v: Verified, emit_main: bool, guard: bool) -> str fails { std.Malformed } {
     let out = std.bytes.Bytes.with_capacity(1024)
-    out.push_str("; air-llvm-v0.3\n\n")
+    out.push_str("; air-llvm-v0.5\n")
+    out.push_str("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n")
+    out.push_str("target triple = \"x86_64-w64-windows-gnu\"\n\n")
     let needs_intr = has_intrinsics(m)
     let cli_mode = has_cli_intrinsics(m)
     if needs_intr {
         emit_intrinsic_decls(mut out)
+    }
+    if guard {
+        emit_guard_decls(mut out)
     }
     emit_str_globals(m, mut out)
     let pure = compute_pure(m)
     let used_likely = false
     let used_unlikely = false
     for fi in 0..m.funcs.len() {
-        emit_func(m, v, fi, pure[fi], mut used_likely, mut used_unlikely, mut out)
+        emit_func(m, v, fi, pure[fi], guard, emit_main, mut used_likely, mut used_unlikely, mut out)
     }
     if emit_main {
         emit_main_wrapper(m, cli_mode, mut out)
