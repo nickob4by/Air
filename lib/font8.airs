@@ -1,0 +1,106 @@
+# Pure-Air 5x7 ASCII bitmap font renderer (font8.airs)
+# Pure ASCII hex glyph table (7 bytes/glyph = 14 hex chars, ASCII 32..126).
+# Requires canvas.airs (^fill_rect) in the same module.
+
+fn ^hex_nib ii
+  blk @entry %b:i
+    let %c48 = ki48
+    let %c57 = ki57
+    let %c55 = ki55
+    let %c87 = ki87
+    let %c97 = ki97
+    let %is_d = G%b,%c57
+    T-%is_d?@alpha():@digit()
+  blk @digit
+    let %v = !s%b,%c48
+    R%v
+  blk @alpha
+    let %is_lo = G%b,%c97
+    let %eq_lo = E%b,%c97
+    let %lo = O%is_lo,%eq_lo
+    let %sub = Q%lo,%c87,%c55
+    let %v2 = !s%b,%sub
+    R%v2
+
+fn ^font_table p
+  blk @entry
+    let %t = ks"00000000000000040404040400040A0A00000000000A0A1F0A1F0A0A040F140E051E04181902040813030C12140815120D0C0408000000000204080808040208040202020408000A041F040A000004041F040400000000000404080000001F00000000000000000C0C000102040810000E11131519110E040C040404040E0E11010204081F1F02040201110E02060A121F02021F101E0101110E0608101E11110E1F0102040808080E11110E11110E0E11110F01020C000C0C000C0C00000C0C000C04080204081008040200001F001F0000080402010204080E1101020400040E11171517100E0E11111F1111111E11111E11111E0E11101010110E1C12111111121C1F10101E10101F1F10101E1010100E11101711110F1111111F1111110E04040404040E0702020202120C111214181412111010101010101F111B1515111111111915131111110E11111111110E1E11111E1010100E11111115120D1E11111E1412110F10100E01011E1F0404040404041111111111110E11111111110A041111111515150A11110A040A111111110A040404041F01020408101F0E08080808080E100804020100000E02020202020E040A11000000000000000000001F0804020000000000000E010F110F10101E1111111E00000E1010100E01010F1111110F00000E111F100E0609081C08080800000F110F010E1010161911111104000C0404040E0200060202120C101012141814120C04040404040E00001A151515150000161911111100000E1111110E00001E111E101000000D130F01010000161910101000000F100E011E08081C080809060000111111130D00001111110A040000111115150A0000110A040A11000011110F010E00001F0204081F02040408040402040404000404040804040204040800000815020000"
+    R%t
+
+fn ^draw_char vpiiiiiii
+  blk @entry %fb:p %fbw:i %fbh:i %x:i %y:i %ch:i %scale:i %col:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c7 = ki7
+    let %c14 = ki14
+    let %c32 = ki32
+    let %c126 = ki126
+    let %lo = L%ch,%c32
+    let %hi = G%ch,%c126
+    let %oob = O%lo,%hi
+    T-%oob?@done():@go()
+  blk @go
+    let %tbl = c^font_table()
+    let %idx = !s%ch,%c32
+    let %base = !m%idx,%c14
+    J@rloop(%c0)
+  blk @rloop %row:i
+    let %rok = L%row,%c7
+    T+%rok?@rbody():@done()
+  blk @rbody
+    let %r2 = !m%row,%c2
+    let %ho = !a%base,%r2
+    let %lo_o = !a%ho,%c1
+    let %hb = g%tbl,%ho
+    let %lb = g%tbl,%lo_o
+    let %hn = c^hex_nib(%hb)
+    let %ln = c^hex_nib(%lb)
+    let %hs = S%hn,%c4
+    let %bits = O%hs,%ln
+    let %py_off = !m%row,%scale
+    let %py = !a%y,%py_off
+    J@cloop(%c0)
+  blk @cloop %col_i:i
+    let %cok = L%col_i,%c5
+    T+%cok?@cbody():@rnext()
+  blk @cbody
+    let %sh = !s%c4,%col_i
+    let %bit = H%bits,%sh
+    let %on = A%bit,%c1
+    let %is_on = E%on,%c1
+    T+%is_on?@pix():@cnext()
+  blk @pix
+    let %px_off = !m%col_i,%scale
+    let %px = !a%x,%px_off
+    x^fill_rect(%fb,%fbw,%fbh,%px,%py,%scale,%scale,%col)
+    J@cnext()
+  blk @cnext
+    let %nc = !a%col_i,%c1
+    J@cloop(%nc)
+  blk @rnext
+    let %nr = !a%row,%c1
+    J@rloop(%nr)
+  blk @done
+    R
+
+fn ^draw_text vpiiiipiii
+  blk @entry %fb:p %fbw:i %fbh:i %x:i %y:i %txt:p %tlen:i %scale:i %col:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c6 = ki6
+    let %adv = !m%c6,%scale
+    J@loop(%c0,%x)
+  blk @loop %i:i %cx:i
+    let %ok = L%i,%tlen
+    T+%ok?@step():@done()
+  blk @step
+    let %ch = g%txt,%i
+    x^draw_char(%fb,%fbw,%fbh,%cx,%y,%ch,%scale,%col)
+    let %ni = !a%i,%c1
+    let %nx = !a%cx,%adv
+    J@loop(%ni,%nx)
+  blk @done
+    R

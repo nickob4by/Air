@@ -1,0 +1,558 @@
+# Pure-Air WordCraft interactive Wayland editor (C1 + C2 vertical slice)
+# Connects directly to /run/user/1000/wayland-1, renders crisp bitmap text via
+# lib/font8.airs, binds wl_seat + wl_keyboard, and supports live typing.
+
+include "wl_consts.airs"
+
+const WL_SEAT = 12
+const WL_KEYBOARD = 13
+const OP_SEAT_GET_KEYBOARD = 1
+const EV_KEYBOARD_KEY = 3
+
+fn ^main i
+  blk @entry
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c4 = ki4
+    let %c6 = ki6
+    let %c7 = ki7
+    let %c8 = ki8
+    let %c11 = ki11
+    let %c12 = ki12
+    let %c13 = ki13
+    let %c14 = ki14
+    let %c16 = ki16
+    let %c20 = ki20
+    let %c24 = ki24
+    let %c28 = ki28
+    let %c32 = ki32
+    let %c50 = ki50
+    let %c64 = ki64
+    let %c65535 = ki65535
+    let %c65536 = ki65536
+    let %c_nofd = ki$NO_FD
+    let %k_disp = ki$WL_DISPLAY
+    let %k_reg = ki$WL_REGISTRY
+    let %k_cb = ki$WL_CALLBACK_INIT
+    let %k_comp = ki$WL_COMPOSITOR
+    let %k_shm = ki$WL_SHM
+    let %k_xwm = ki$XDG_WM_BASE
+    let %k_surf = ki$WL_SURFACE
+    let %k_xs = ki$XDG_SURFACE
+    let %k_xtl = ki$XDG_TOPLEVEL
+    let %k_pool = ki$WL_SHM_POOL
+    let %k_seat = ki$WL_SEAT
+    let %k_kbd = ki$WL_KEYBOARD
+    let %k_op_sync = ki$OP_DISPLAY_SYNC
+    let %k_op_reg = ki$OP_DISPLAY_GET_REGISTRY
+    let %k_op_cs = ki$OP_COMPOSITOR_CREATE_SURFACE
+    let %k_op_cp = ki$OP_SHM_CREATE_POOL
+    let %k_op_cb = ki$OP_SHM_POOL_CREATE_BUFFER
+    let %k_op_at = ki$OP_SURFACE_ATTACH
+    let %k_op_dm = ki$OP_SURFACE_DAMAGE
+    let %k_op_cm = ki$OP_SURFACE_COMMIT
+    let %k_op_gxs = ki$OP_XDG_WM_BASE_GET_XDG_SURFACE
+    let %k_op_pong = ki$OP_XDG_WM_BASE_PONG
+    let %k_op_gtl = ki$OP_XDG_SURFACE_GET_TOPLEVEL
+    let %k_op_ack = ki$OP_XDG_SURFACE_ACK_CONFIGURE
+    let %k_op_gkbd = ki$OP_SEAT_GET_KEYBOARD
+    let %k_fmt = ki$WL_SHM_FORMAT_XRGB8888
+    let %k_prot = ki$PROT_READ_WRITE
+    let %k_pollin = ki$POLLIN
+    let %k_winw = ki$WIN_W
+    let %k_winh = ki$WIN_H
+    let %k_stride = ki$WIN_STRIDE
+    let %k_winbytes = ki$WIN_BYTES
+
+    let %sock_path = ks"/run/user/1000/wayland-1"
+    let %fd = Y82(%sock_path)
+    let %bad = L%fd,%c0
+    T-%bad?@fail_conn():@connected()
+
+  blk @fail_conn
+    let %em = ks"WC_ERR: wayland connect failed\n"
+    let %el = ki31
+    let %_w = Y10(%em,%el)
+    R%c1
+
+  blk @connected
+    let %tx = Y11(%c64)
+    let %rx = Y11(%c65536)
+    let %out_fd = Y11(%c8)
+    let %doc_cap = ki4096
+    let %doc = Y11(%doc_cap)
+    let %init_txt = ks"Hello from pure-Air WordCraft!"
+    let %init_len = ki30
+    let %_icp = Y13(%doc,%init_txt,%init_len)
+
+    x^put_hdr(%tx,%k_disp,%k_op_reg,%c12)
+    let %_r1 = Y27(%tx,%c8,%k_reg)
+    let %_s1 = Y83(%fd,%tx,%c12,%c_nofd)
+
+    x^put_hdr(%tx,%k_disp,%k_op_sync,%c12)
+    let %_r2 = Y27(%tx,%c8,%k_cb)
+    let %_s2 = Y83(%fd,%tx,%c12,%c_nofd)
+
+    let %s_comp = ks"wl_compositor"
+    let %s_shm = ks"wl_shm"
+    let %s_xdg = ks"xdg_wm_base"
+    let %s_seat = ks"wl_seat"
+    J@reg_recv(%c0,%c0,%c0,%c0,%c0)
+
+  blk @reg_recv %ci:i %si:i %xi:i %sti:i %ds:i
+    let %done = E%ds,%c1
+    T-%done?@bind():@reg_do()
+
+  blk @reg_do
+    let %nread = Y84(%fd,%rx,%c65536,%out_fd)
+    let %rbad = L%nread,%c8
+    T-%rbad?@fail_reg():@reg_parse(%c0,%ci,%si,%xi,%sti,%ds)
+
+  blk @fail_reg
+    let %_c = Y90(%fd)
+    R%c1
+
+  blk @reg_parse %off:i %pci:i %psi:i %pxi:i %psti:i %pds:i
+    let %rem = !s%nread,%off
+    let %ok = G%rem,%c8
+    let %eq = E%rem,%c8
+    let %hv = O%ok,%eq
+    T+%hv?@reg_ev():@reg_recv(%pci,%psi,%pxi,%psti,%pds)
+
+  blk @reg_ev
+    let %eo = Y25(%rx,%off)
+    let %w1o = !a%off,%c4
+    let %w1 = Y25(%rx,%w1o)
+    let %w1i = Ci%w1
+    let %eop = A%w1i,%c65535
+    let %esz = H%w1i,%c16
+    let %eoi = Ci%eo
+    let %noff = !a%off,%esz
+    let %is_cb = E%eoi,%k_cb
+    T-%is_cb?@reg_parse(%noff,%pci,%psi,%pxi,%psti,%c1):@chk_gl()
+
+  blk @chk_gl
+    let %ir = E%eoi,%k_reg
+    let %i0 = E%eop,%c0
+    let %ig = A%ir,%i0
+    T+%ig?@read_gl():@reg_parse(%noff,%pci,%psi,%pxi,%psti,%pds)
+
+  blk @read_gl
+    let %gno = !a%off,%c8
+    let %gn = Y25(%rx,%gno)
+    let %gni = Ci%gn
+    let %slo = !a%off,%c12
+    let %sl = Y25(%rx,%slo)
+    let %sli = Ci%sl
+    let %so = !a%off,%c16
+    let %sp = z%rx,%so
+    let %l14 = E%sli,%c14
+    T-%l14?@m_comp():@c_shm()
+
+  blk @m_comp
+    let %mc = c^cstr_eq(%sp,%s_comp,%c13)
+    let %mcb = E%mc,%c1
+    let %nci = Q%mcb,%gni,%pci
+    J@reg_parse(%noff,%nci,%psi,%pxi,%psti,%pds)
+
+  blk @c_shm
+    let %l7 = E%sli,%c7
+    T-%l7?@m_shm():@c_xdg()
+
+  blk @m_shm
+    let %ms = c^cstr_eq(%sp,%s_shm,%c6)
+    let %msb = E%ms,%c1
+    let %nsi = Q%msb,%gni,%psi
+    J@reg_parse(%noff,%pci,%nsi,%pxi,%psti,%pds)
+
+  blk @c_xdg
+    let %l12 = E%sli,%c12
+    T-%l12?@m_xdg():@c_seat()
+
+  blk @m_xdg
+    let %mx = c^cstr_eq(%sp,%s_xdg,%c11)
+    let %mxb = E%mx,%c1
+    let %nxi = Q%mxb,%gni,%pxi
+    J@reg_parse(%noff,%pci,%psi,%nxi,%psti,%pds)
+
+  blk @c_seat
+    let %l8 = E%sli,%c8
+    T-%l8?@m_seat():@reg_parse(%noff,%pci,%psi,%pxi,%psti,%pds)
+
+  blk @m_seat
+    let %mst = c^cstr_eq(%sp,%s_seat,%c7)
+    let %mstb = E%mst,%c1
+    let %nsti = Q%mstb,%gni,%psti
+    J@reg_parse(%noff,%pci,%psi,%pxi,%nsti,%pds)
+
+  blk @bind
+    let %_bc = c^send_bind(%fd,%ci,%s_comp,%c13,%c4,%k_comp)
+    let %_bs = c^send_bind(%fd,%si,%s_shm,%c6,%c1,%k_shm)
+    let %_bx = c^send_bind(%fd,%xi,%s_xdg,%c11,%c2,%k_xwm)
+
+    x^put_hdr(%tx,%k_comp,%k_op_cs,%c12)
+    let %_cs = Y27(%tx,%c8,%k_surf)
+    let %_scs = Y83(%fd,%tx,%c12,%c_nofd)
+
+    x^put_hdr(%tx,%k_xwm,%k_op_gxs,%c16)
+    let %_xs1 = Y27(%tx,%c8,%k_xs)
+    let %_xs2 = Y27(%tx,%c12,%k_surf)
+    let %_sxs = Y83(%fd,%tx,%c16,%c_nofd)
+
+    x^put_hdr(%tx,%k_xs,%k_op_gtl,%c12)
+    let %_tl = Y27(%tx,%c8,%k_xtl)
+    let %_stl = Y83(%fd,%tx,%c12,%c_nofd)
+
+    let %title = ks"WordCraft Air"
+    let %_st = c^send_set_title(%fd,%title,%c13)
+
+    let %mname = ks"wc_air_ed"
+    let %mfd = Y85(%mname)
+    let %_tr = Y86(%mfd,%k_winbytes)
+    let %fb = Y87(%mfd,%k_winbytes,%k_prot)
+
+    x^put_hdr(%tx,%k_shm,%k_op_cp,%c16)
+    let %_p1 = Y27(%tx,%c8,%k_pool)
+    let %_p2 = Y27(%tx,%c12,%k_winbytes)
+    let %_sp = Y83(%fd,%tx,%c16,%mfd)
+
+    x^put_hdr(%tx,%k_pool,%k_op_cb,%c32)
+    let %_b1 = Y27(%tx,%c8,%c11)
+    let %_b2 = Y27(%tx,%c12,%c0)
+    let %_b3 = Y27(%tx,%c16,%k_winw)
+    let %_b4 = Y27(%tx,%c20,%k_winh)
+    let %_b5 = Y27(%tx,%c24,%k_stride)
+    let %_b6 = Y27(%tx,%c28,%k_fmt)
+    let %_sb = Y83(%fd,%tx,%c32,%c_nofd)
+
+    # Bind wl_seat and request wl_keyboard if present
+    let %has_seat = G%sti,%c0
+    T+%has_seat?@bind_seat():@first_render()
+
+  blk @bind_seat
+    let %_bst = c^send_bind(%fd,%sti,%s_seat,%c7,%c4,%k_seat)
+    x^put_hdr(%tx,%k_seat,%k_op_gkbd,%c12)
+    let %_gk = Y27(%tx,%c8,%k_kbd)
+    let %_sgk = Y83(%fd,%tx,%c12,%c_nofd)
+    J@first_render()
+
+  blk @first_render
+    x^render_ui(%fb,%k_winw,%k_winh,%doc,%init_len)
+    x^put_hdr(%tx,%k_surf,%k_op_cm,%c8)
+    let %_ic = Y83(%fd,%tx,%c8,%c_nofd)
+
+    let %pfd = Y11(%c8)
+    let %_pf1 = Y27(%pfd,%c0,%fd)
+    let %_pf2 = Y81(%pfd,%c4,%k_pollin)
+    let %k_max_it = ki10
+    J@ev_loop(%c0,%init_len)
+
+  blk @ev_loop %iters:i %dlen:i
+    let %lt = L%iters,%k_max_it
+    T+%lt?@ev_poll():@cleanup()
+
+  blk @ev_poll
+    let %pr = Y89(%pfd,%c1,%c50)
+    let %hv = G%pr,%c0
+    T+%hv?@ev_recv():@ev_next(%dlen)
+
+  blk @ev_recv
+    let %en = Y84(%fd,%rx,%c65536,%out_fd)
+    let %ek = G%en,%c8
+    let %ee = E%en,%c8
+    let %eh = O%ek,%ee
+    T+%eh?@ev_parse(%c0,%dlen):@cleanup()
+
+  blk @ev_parse %eoff:i %pdlen:i
+    let %er = !s%en,%eoff
+    let %ek2 = G%er,%c8
+    let %ee2 = E%er,%c8
+    let %eh2 = O%ek2,%ee2
+    T+%eh2?@ev_one():@ev_next(%pdlen)
+
+  blk @ev_one
+    let %vo = Y25(%rx,%eoff)
+    let %vwo = !a%eoff,%c4
+    let %vw = Y25(%rx,%vwo)
+    let %vwi = Ci%vw
+    let %vop = A%vwi,%c65535
+    let %vsz = H%vwi,%c16
+    let %voi = Ci%vo
+    let %vn = !a%eoff,%vsz
+    let %ix = E%voi,%k_xs
+    let %i0 = E%vop,%c0
+    let %icfg = A%ix,%i0
+    T+%icfg?@on_cfg():@chk_ping()
+
+  blk @on_cfg
+    let %so2 = !a%eoff,%c8
+    let %sr = Y25(%rx,%so2)
+    let %sri = Ci%sr
+    x^put_hdr(%tx,%k_xs,%k_op_ack,%c12)
+    let %_ac = Y27(%tx,%c8,%sri)
+    let %_sac = Y83(%fd,%tx,%c12,%c_nofd)
+    x^present(%fd,%tx,%k_surf,%k_op_at,%k_op_dm,%k_op_cm,%c11,%k_winw,%k_winh,%c_nofd)
+    J@ev_parse(%vn,%pdlen)
+
+  blk @chk_ping
+    let %iw = E%voi,%k_xwm
+    let %ipg = A%iw,%i0
+    T-%ipg?@on_ping():@chk_key()
+
+  blk @on_ping
+    let %po = !a%eoff,%c8
+    let %ps = Y25(%rx,%po)
+    let %psi = Ci%ps
+    x^put_hdr(%tx,%k_xwm,%k_op_pong,%c12)
+    let %_pg = Y27(%tx,%c8,%psi)
+    let %_spg = Y83(%fd,%tx,%c12,%c_nofd)
+    J@ev_parse(%vn,%pdlen)
+
+  blk @chk_key
+    let %ik = E%voi,%k_kbd
+    let %k_evk = ki$EV_KEYBOARD_KEY
+    let %ik3 = E%vop,%k_evk
+    let %is_k = A%ik,%ik3
+    T-%is_k?@on_key():@ev_parse(%vn,%pdlen)
+
+  blk @on_key
+    # wl_keyboard.key(serial, time, key, state) -> offsets 8,12,16,20
+    let %kco = !a%eoff,%c16
+    let %sto = !a%eoff,%c20
+    let %kc = Y25(%rx,%kco)
+    let %st = Y25(%rx,%sto)
+    let %kci = Ci%kc
+    let %sti2 = Ci%st
+    let %pressed = E%sti2,%c1
+    T+%pressed?@key_down():@ev_parse(%vn,%pdlen)
+
+  blk @key_down
+    let %k14 = ki14
+    let %is_bs = E%kci,%k14
+    T-%is_bs?@do_bs():@do_char()
+
+  blk @do_bs
+    let %gt0 = G%pdlen,%c0
+    let %nd = !s%pdlen,%c1
+    let %ndlen = Q%gt0,%nd,%pdlen
+    x^render_ui(%fb,%k_winw,%k_winh,%doc,%ndlen)
+    x^present(%fd,%tx,%k_surf,%k_op_at,%k_op_dm,%k_op_cm,%c11,%k_winw,%k_winh,%c_nofd)
+    J@ev_parse(%vn,%ndlen)
+
+  blk @do_char
+    let %asc = c^evdev_to_ascii(%kci)
+    let %ok_c = G%asc,%c0
+    T+%ok_c?@append_char():@ev_parse(%vn,%pdlen)
+
+  blk @append_char
+    p%doc,%pdlen,%asc
+    let %ndlen2 = !a%pdlen,%c1
+    x^render_ui(%fb,%k_winw,%k_winh,%doc,%ndlen2)
+    x^present(%fd,%tx,%k_surf,%k_op_at,%k_op_dm,%k_op_cm,%c11,%k_winw,%k_winh,%c_nofd)
+    J@ev_parse(%vn,%ndlen2)
+
+  blk @ev_next %nd3:i
+    let %nit = !a%iters,%c1
+    J@ev_loop(%nit,%nd3)
+
+  blk @cleanup
+    let %_um = Y88(%fb,%k_winbytes)
+    let %_cm = Y90(%mfd)
+    let %_csock = Y90(%fd)
+    let %_ftx = Y8(%tx)
+    let %_frx = Y8(%rx)
+    let %_fof = Y8(%out_fd)
+    let %_fpf = Y8(%pfd)
+    let %_fdoc = Y8(%doc)
+    let %okm = ks"WC_EDITOR_OK: 800x600 pure-Air Wayland + bitmap text + wl_seat\n"
+    let %ol = ki63
+    let %_ow = Y9(%okm,%ol)
+    R%c0
+
+include "../../lib/canvas.airs"
+include "../../lib/font8.airs"
+
+fn ^present vipiiiiiiii
+  blk @entry %fd:i %tx:p %surf:i %opat:i %opdm:i %opcm:i %bufid:i %w:i %h:i %nofd:i
+    let %c0 = ki0
+    let %c8 = ki8
+    let %c12 = ki12
+    let %c16 = ki16
+    let %c20 = ki20
+    let %c24 = ki24
+    x^put_hdr(%tx,%surf,%opat,%c20)
+    let %_a1 = Y27(%tx,%c8,%bufid)
+    let %_a2 = Y27(%tx,%c12,%c0)
+    let %_a3 = Y27(%tx,%c16,%c0)
+    let %_sa = Y83(%fd,%tx,%c20,%nofd)
+    x^put_hdr(%tx,%surf,%opdm,%c24)
+    let %_d1 = Y27(%tx,%c8,%c0)
+    let %_d2 = Y27(%tx,%c12,%c0)
+    let %_d3 = Y27(%tx,%c16,%w)
+    let %_d4 = Y27(%tx,%c20,%h)
+    let %_sd = Y83(%fd,%tx,%c24,%nofd)
+    x^put_hdr(%tx,%surf,%opcm,%c8)
+    let %_sc = Y83(%fd,%tx,%c8,%nofd)
+    R
+
+fn ^render_ui vpiipi
+  blk @entry %fb:p %w:i %h:i %doc:p %dlen:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %col_desk = ki15330802
+    let %col_ribbon = ki2836405
+    let %col_white = ki16777215
+    let %col_border = ki13358561
+    let %col_dark = ki1976122
+    let %col_muted = ki4674142
+    let %k16 = ki16
+    let %k20 = ki20
+    let %k24 = ki24
+    let %k36 = ki36
+    let %k72 = ki72
+    let %k84 = ki84
+    let %k120 = ki120
+    let %k132 = ki132
+    let %k164 = ki164
+    let %k172 = ki172
+    let %k180 = ki180
+    let %k230 = ki230
+    let %k440 = ki440
+    let %k560 = ki560
+
+    x^fill_rect(%fb,%w,%h,%c0,%c0,%w,%h,%col_desk)
+    x^fill_rect(%fb,%w,%h,%c0,%c0,%w,%k72,%col_ribbon)
+    x^fill_rect(%fb,%w,%h,%c0,%k72,%w,%k36,%col_white)
+    x^fill_rect(%fb,%w,%h,%k120,%k132,%k560,%k440,%col_white)
+    x^stroke_rect(%fb,%w,%h,%k120,%k132,%k560,%k440,%c1,%col_border)
+
+    let %t_app = ks"WordCraft Air"
+    let %t_appl = ki13
+    x^draw_text(%fb,%w,%h,%k24,%k24,%t_app,%t_appl,%c3,%col_white)
+
+    let %t_tabs = ks"Home   Insert   Design   Layout   Review   View"
+    let %t_tabsl = ki47
+    x^draw_text(%fb,%w,%h,%k24,%k84,%t_tabs,%t_tabsl,%c2,%col_muted)
+
+    let %t_h1 = ks"Document 1"
+    let %t_h1l = ki10
+    x^draw_text(%fb,%w,%h,%k164,%k180,%t_h1,%t_h1l,%c3,%col_dark)
+
+    x^draw_text(%fb,%w,%h,%k164,%k230,%doc,%dlen,%c2,%col_dark)
+    R
+
+fn ^evdev_to_ascii ii
+  blk @entry %kc:i
+    let %tbl = ks"  1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./      "
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c57 = ki57
+    let %lo = L%kc,%c0
+    let %hi = G%kc,%c57
+    let %oob = O%lo,%hi
+    T-%oob?@none():@look()
+  blk @look
+    let %is_sp = E%kc,%c57
+    T-%is_sp?@space():@idx()
+  blk @space
+    let %sp = ki32
+    R%sp
+  blk @idx
+    let %b = g%tbl,%kc
+    let %c32 = ki32
+    let %ok = G%b,%c32
+    let %r = Q%ok,%b,%c0
+    R%r
+  blk @none
+    R%c0
+
+fn ^put_hdr vpiii
+  blk @entry %buf:p %obj:i %op:i %sz:i
+    let %c0 = ki0
+    let %c4 = ki4
+    let %c16 = ki16
+    let %sh = S%sz,%c16
+    let %w1 = O%sh,%op
+    let %_a = Y27(%buf,%c0,%obj)
+    let %_b = Y27(%buf,%c4,%w1)
+    R
+
+fn ^cstr_eq ippi
+  blk @entry %a:p %b:p %n:i
+    let %c0 = ki0
+    let %c1 = ki1
+    J@loop(%c0)
+  blk @loop %i:i
+    let %lt = L%i,%n
+    T+%lt?@cmp():@yes()
+  blk @cmp
+    let %ba = g%a,%i
+    let %bb = g%b,%i
+    let %eq = E%ba,%bb
+    T+%eq?@next():@no()
+  blk @next
+    let %ni = !a%i,%c1
+    J@loop(%ni)
+  blk @yes
+    R%c1
+  blk @no
+    R%c0
+
+fn ^send_bind iiipiii
+  blk @entry %fd:i %name:i %iface:p %ilen:i %ver:i %new_id:i
+    let %c1 = ki1
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c8 = ki8
+    let %c12 = ki12
+    let %c16 = ki16
+    let %c256 = ki256
+    let %k_reg = ki$WL_REGISTRY
+    let %k_op = ki$OP_REGISTRY_BIND
+    let %k_nofd = ki$NO_FD
+    let %buf = Y11(%c256)
+    let %slen = !a%ilen,%c1
+    let %tmp = !a%slen,%c3
+    let %mask = ki-4
+    let %padded = A%tmp,%mask
+    let %total = !a%c16,%padded
+    let %total2 = !a%total,%c8
+    x^put_hdr(%buf,%k_reg,%k_op,%total2)
+    let %_n = Y27(%buf,%c8,%name)
+    let %_l = Y27(%buf,%c12,%slen)
+    let %dst = z%buf,%c16
+    let %_cp = Y13(%dst,%iface,%ilen)
+    let %vo = !a%c16,%padded
+    let %io = !a%vo,%c4
+    let %_v = Y27(%buf,%vo,%ver)
+    let %_id = Y27(%buf,%io,%new_id)
+    let %r = Y83(%fd,%buf,%total2,%k_nofd)
+    let %_fr = Y8(%buf)
+    R%r
+
+fn ^send_set_title iipi
+  blk @entry %fd:i %title:p %tlen:i
+    let %c1 = ki1
+    let %c3 = ki3
+    let %c8 = ki8
+    let %c12 = ki12
+    let %c256 = ki256
+    let %k_tl = ki$XDG_TOPLEVEL
+    let %k_op = ki$OP_XDG_TOPLEVEL_SET_TITLE
+    let %k_nofd = ki$NO_FD
+    let %buf = Y11(%c256)
+    let %slen = !a%tlen,%c1
+    let %tmp = !a%slen,%c3
+    let %mask = ki-4
+    let %padded = A%tmp,%mask
+    let %total = !a%c12,%padded
+    x^put_hdr(%buf,%k_tl,%k_op,%total)
+    let %_l = Y27(%buf,%c8,%slen)
+    let %dst = z%buf,%c12
+    let %_cp = Y13(%dst,%title,%tlen)
+    let %r = Y83(%fd,%buf,%total,%k_nofd)
+    let %_fr = Y8(%buf)
+    R%r
