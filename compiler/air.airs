@@ -7274,8 +7274,34 @@ fn ^f29 vpppppppppppppppp
     let %r768 = li%r2,%r767
     x^f6(%r15,%r1,%r50,%r16,%r34)
     x^f12(%r15,%r1,%r342)
+    let %mt_ni = !a%r332,%r31
+    let %mt_has = L%mt_ni,%r299
+    T%mt_has?@b491_chk():@b491_tail()
+  blk @b491_chk
+    let %mt_ai = !a%r297,%mt_ni
+    let %mt_off = m%mt_ai,%r27
+    let %mt_op = li%r4,%mt_off
+    let %mt_is_ret = E%mt_op,%r51
+    T%mt_is_ret?@b491_dst():@b491_tail()
+  blk @b491_dst
+    let %mt_doff = !a%mt_off,%r26
+    let %mt_ra = li%r4,%mt_doff
+    let %mt_same = E%mt_ra,%r342
+    T%mt_same?@b491_sig():@b491_tail()
+  blk @b491_sig
+    let %mt_ok = c^f30(%r2,%r5,%r204,%r344)
+    let %mt_yes = E%mt_ok,%r31
+    T%mt_yes?@b491_mt():@b491_tail()
+  blk @b491_mt
+    let %mt_s = ks" = musttail call "
+    let %mt_l = ki17
+    x^f6(%r15,%r1,%mt_s,%r16,%mt_l)
+    J@b491_rest()
+  blk @b491_tail
     let %r769 = ks" = tail call "
     x^f6(%r15,%r1,%r769,%r16,%r72)
+    J@b491_rest()
+  blk @b491_rest
     x^f11(%r15,%r1,%r768)
     x^f6(%r15,%r1,%r43,%r16,%r29)
     x^f3(%r15,%r1,%r344)
@@ -7307,8 +7333,29 @@ fn ^f29 vpppppppppppppppp
     let %r778 = !a%r771,%r31
     J@b493(%r778)
   blk @b498
+    let %mtv_ni = !a%r332,%r31
+    let %mtv_has = L%mtv_ni,%r299
+    T%mtv_has?@b498_chk():@b498_tail()
+  blk @b498_chk
+    let %mtv_ai = !a%r297,%mtv_ni
+    let %mtv_off = m%mtv_ai,%r27
+    let %mtv_op = li%r4,%mtv_off
+    let %mtv_is_ret = E%mtv_op,%r18
+    T%mtv_is_ret?@b498_sig():@b498_tail()
+  blk @b498_sig
+    let %mtv_ok = c^f30(%r2,%r5,%r204,%r344)
+    let %mtv_yes = E%mtv_ok,%r31
+    T%mtv_yes?@b498_mt():@b498_tail()
+  blk @b498_mt
+    let %mtv_s = ks"  musttail call void @f"
+    let %mtv_l = ki23
+    x^f6(%r15,%r1,%mtv_s,%r16,%mtv_l)
+    J@b498_rest()
+  blk @b498_tail
     let %r779 = ks"  tail call void @f"
     x^f6(%r15,%r1,%r779,%r16,%r76)
+    J@b498_rest()
+  blk @b498_rest
     x^f3(%r15,%r1,%r344)
     x^f2(%r15,%r1,%r44)
     J@b500(%r16)
@@ -8289,3 +8336,44 @@ fn ^f29 vpppppppppppppppp
     x^f12(%r15,%r1,%r789)
     x^f6(%r15,%r1,%r64,%r16,%r34)
     J@b67()
+
+fn ^f30 ippii
+  blk @entry %funcs:p %fparams:p %caller:i %callee:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c6 = ki6
+    let %ab = m%caller,%c6
+    let %bb = m%callee,%c6
+    let %aret = li%funcs,%ab
+    let %bret = li%funcs,%bb
+    let %ret_ok = E%aret,%bret
+    T%ret_ok?@chk_plen():@no()
+  blk @chk_plen
+    let %ap_s_off = !a%ab,%c1
+    let %bp_s_off = !a%bb,%c1
+    let %ap_s = li%funcs,%ap_s_off
+    let %bp_s = li%funcs,%bp_s_off
+    let %ap_l_off = !a%ab,%c2
+    let %bp_l_off = !a%bb,%c2
+    let %ap_l = li%funcs,%ap_l_off
+    let %bp_l = li%funcs,%bp_l_off
+    let %len_ok = E%ap_l,%bp_l
+    T%len_ok?@loop(%c0):@no()
+  blk @loop %i:i
+    let %more = L%i,%ap_l
+    T%more?@cmp():@yes()
+  blk @cmp
+    let %ai = !a%ap_s,%i
+    let %bi = !a%bp_s,%i
+    let %at = li%fparams,%ai
+    let %bt = li%fparams,%bi
+    let %tok = E%at,%bt
+    T%tok?@next():@no()
+  blk @next
+    let %ni = !a%i,%c1
+    J@loop(%ni)
+  blk @yes
+    R%c1
+  blk @no
+    R%c0
