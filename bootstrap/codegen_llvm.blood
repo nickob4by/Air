@@ -95,7 +95,7 @@ priv fn compute_pure(m: Module) -> Vec<bool> {
                     (inst.a >= 16 && inst.a <= 23) ||
                     inst.a == 28 || inst.a == 29 ||
                     (inst.a >= 33 && inst.a <= 37) ||
-                    inst.a == 57 || (inst.a >= 60 && inst.a <= 62)
+                    inst.a == 65 || (inst.a >= 60 && inst.a <= 62)
                 )
                 if op == OpKind.Load || op == OpKind.LoadByte || op == OpKind.Store || op == OpKind.StoreByte || impure_intr {
                     pure[fi] = false
@@ -139,7 +139,7 @@ priv fn has_intrinsics(m: Module) -> bool {
 pub fn has_os_intrinsics(m: Module) -> bool {
     for ii in 0..m.insts.len() {
         let inst = m.insts[ii]
-        if inst.op == OpKind.Intrinsic && inst.a >= 41 && inst.a <= 56 {
+        if inst.op == OpKind.Intrinsic && ((inst.a >= 41 && inst.a <= 57)) {
             return true
         }
     }
@@ -268,6 +268,9 @@ priv fn emit_os_decls(mut out: std.bytes.Bytes) {
     out.push_str("declare i64 @send(i32, ptr, i64, i32) nounwind\n")
     out.push_str("declare i32 @close(i32) nounwind\n")
     out.push_str("declare i32 @poll(ptr, i64, i32) nounwind\n")
+    out.push_str("declare i32 @connect(i32, ptr, i32) nounwind\n")
+    out.push_str("declare i32 @inet_pton(i32, ptr, ptr) nounwind\n")
+    out.push_str("declare i16 @llvm.bswap.i16(i16) nounwind memory(none)\n")
     out.push_str("declare i32 @inet_addr(ptr) nounwind\n")
     out.push_str("declare ptr @strcpy(ptr, ptr) nounwind\n")
     out.push_str("define internal ptr @__air_dir_open(ptr %dir) nounwind {\n")
@@ -286,6 +289,8 @@ priv fn emit_os_decls(mut out: std.bytes.Bytes) {
     out.push_str("entry:\n  %r = call i32 @rename(ptr %old, ptr %new)\n  %ok = icmp eq i32 %r, 0\n  %res = select i1 %ok, i64 0, i64 -1\n  ret i64 %res\n}\n")
     out.push_str("define internal i64 @__air_tcp_listen(ptr %host, i64 %port) nounwind {\n")
     out.push_str("entry:\n  %fd = call i32 @socket(i32 2, i32 1, i32 6)\n  %fbad = icmp slt i32 %fd, 0\n  br i1 %fbad, label %err, label %opt\nopt:\n  %one = alloca i32, align 4\n  store i32 1, ptr %one\n  call i32 @setsockopt(i32 %fd, i32 1, i32 2, ptr %one, i32 4)\n  %sa = alloca [16 x i8], align 4\n  call void @llvm.memset.p0.i64(ptr %sa, i8 0, i64 16, i1 false)\n  store i16 2, ptr %sa, align 2\n  %p16 = trunc i64 %port to i16\n  %ph = lshr i16 %p16, 8\n  %pl = shl i16 %p16, 8\n  %pbe = or i16 %ph, %pl\n  %pp = getelementptr inbounds i8, ptr %sa, i64 2\n  store i16 %pbe, ptr %pp, align 2\n  %hn = icmp eq ptr %host, null\n  br i1 %hn, label %any, label %ia\nia:\n  %addr = call i32 @inet_addr(ptr %host)\n  br label %bd\nany:\n  br label %bd\nbd:\n  %av = phi i32 [ %addr, %ia ], [ 0, %any ]\n  %ap = getelementptr inbounds i8, ptr %sa, i64 4\n  store i32 %av, ptr %ap, align 4\n  %br = call i32 @bind(i32 %fd, ptr %sa, i32 16)\n  %bok = icmp eq i32 %br, 0\n  br i1 %bok, label %ls, label %cl\nls:\n  %lr = call i32 @listen(i32 %fd, i32 64)\n  %lok = icmp eq i32 %lr, 0\n  br i1 %lok, label %ok, label %cl\nok:\n  %fd64 = sext i32 %fd to i64\n  ret i64 %fd64\ncl:\n  call i32 @close(i32 %fd)\n  br label %err\nerr:\n  ret i64 -1\n}\n")
+    out.push_str("define internal i64 @__air_tcp_connect(ptr %host, i64 %port) nounwind {\n")
+    out.push_str("entry:\n  %fd = call i32 @socket(i32 2, i32 1, i32 0)\n  %bad = icmp slt i32 %fd, 0\n  br i1 %bad, label %err, label %ok\nok:\n  %sa = alloca [16 x i8], align 4\n  call void @llvm.memset.p0.i64(ptr %sa, i8 0, i64 16, i1 false)\n  store i16 2, ptr %sa, align 2\n  %p1 = trunc i64 %port to i16\n  %pn = call i16 @llvm.bswap.i16(i16 %p1)\n  %pp = getelementptr i8, ptr %sa, i64 2\n  store i16 %pn, ptr %pp, align 2\n  %ap = getelementptr i8, ptr %sa, i64 4\n  %ip = call i32 @inet_pton(i32 2, ptr %host, ptr %ap)\n  %ipok = icmp eq i32 %ip, 1\n  br i1 %ipok, label %conn, label %err_close\nconn:\n  %rc = call i32 @connect(i32 %fd, ptr %sa, i32 16)\n  %rok = icmp eq i32 %rc, 0\n  br i1 %rok, label %done, label %err_close\ndone:\n  %r = sext i32 %fd to i64\n  ret i64 %r\nerr_close:\n  call i32 @close(i32 %fd)\n  br label %err\nerr:\n  ret i64 -1\n}\n")
     out.push_str("define internal i64 @__air_tcp_poll(i64 %fd, i64 %ms) nounwind {\n")
     out.push_str("entry:\n  %pfd = alloca [8 x i8], align 4\n  %fd32 = trunc i64 %fd to i32\n  store i32 %fd32, ptr %pfd, align 4\n  %evp = getelementptr inbounds i8, ptr %pfd, i64 4\n  store i16 1, ptr %evp, align 2\n  %rvp = getelementptr inbounds i8, ptr %pfd, i64 6\n  store i16 0, ptr %rvp, align 2\n  %ms32 = trunc i64 %ms to i32\n  %r = call i32 @poll(ptr %pfd, i64 1, i32 %ms32)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\n")
     out.push_str("define internal i64 @__air_epoch_s() nounwind {\n")
@@ -1526,6 +1531,15 @@ priv fn emit_func(m: Module, v: Verified, fi: u64, is_pure: bool, guard: bool, e
                             out.push_str(")\n")
                         },
                         57 => {
+                            out.push_str("  ")
+                            push_reg(mut out, inst.dst)
+                            out.push_str(" = call i64 @__air_tcp_connect(ptr ")
+                            push_reg(mut out, m.args[as_])
+                            out.push_str(", i64 ")
+                            push_reg(mut out, m.args[as_ + 1])
+                            out.push_str(")\n")
+                        },
+                        65 => {
                             out.push_str("  %tv")
                             out.push_u64(tmp_id)
                             out.push_str(" = insertelement <8 x float> poison, float ")

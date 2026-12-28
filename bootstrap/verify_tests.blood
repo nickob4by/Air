@@ -91,3 +91,19 @@ test "emits valid llvm ir for fib with phi-free and loop phi modules" {
     let ll2 = emit_llvm(m2, v2, true)?
     assert ll2.contains("phi i64 [ %r1, %b0 ], [ %r5, %b2 ]")
 }
+
+test "unifies Y57 as tcp_connect and migrates v8f32_splat to Y65" {
+    let ok_tcp = parse("A1Fipi:Bpi:Y57(0,1);R2")?
+    let v_tcp = verify(ok_tcp)?
+    let ll_tcp = emit_llvm(ok_tcp, v_tcp, false)?
+    assert ll_tcp.contains("@__air_tcp_connect(")
+
+    let bad_y57 = parse("A1Fie:Be:Y57(0);ki0;R2")?
+    let r_bad = try { verify(bad_y57)? }
+    assert r_bad is .Err(e) && e.code == 6
+
+    let ok_y65 = parse("A1FVe:Be:Y65(0);R1")?
+    let v_y65 = verify(ok_y65)?
+    let ll_y65 = emit_llvm(ok_y65, v_y65, false)?
+    assert ll_y65.contains("insertelement <8 x float> poison, float %r0, i32 0")
+}
