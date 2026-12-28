@@ -476,6 +476,27 @@ priv fn parse_block(mut c: Cursor, mut out: Module, mut next_reg: u32, fn_ret: T
                 out.insts.push(make_inst(OpKind.Intrinsic, TypeTag.Void, 0, next_reg, id, 0, 0, as_, al, 0, 0, op_at.to_u32()))
                 next_reg += 1
             },
+            // h<fn> (function pointer ref -> ptr)
+            104 => {
+                let target = parse_u32(mut c)?
+                out.insts.push(make_inst(OpKind.FnRef, TypeTag.Ptr, 0, next_reg, target, 0, 0, 0, 0, 0, 0, op_at.to_u32()))
+                next_reg += 1
+            },
+            // I<ret><fp_reg>(<args>) (indirect call through ptr)
+            73 => {
+                let t_at = c.pos
+                let t_b = next_byte(mut c)?
+                let .Some(t) = type_from_byte(t_b) else {
+                    fail AirError { code: 3, at: t_at }
+                }
+                let fp_reg = parse_u32(mut c)?
+                let (as_, al) = parse_arg_list(mut c, mut out)?
+                let dst: u32 = if t == TypeTag.Void { 0 } else { next_reg }
+                out.insts.push(make_inst(OpKind.CallIndirect, t, 0, dst, fp_reg, 0, 0, as_, al, 0, 0, op_at.to_u32()))
+                if t != TypeTag.Void {
+                    next_reg += 1
+                }
+            },
             // c<fn>(<args>)
             99 => {
                 let callee = parse_u32(mut c)?

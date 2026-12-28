@@ -190,6 +190,8 @@ pub fn eval_func(m: Module, v: Verified, fn_idx: u64, init_args: [Val], depth: u
                         _ => fail VmError { msg: "bad gt" },
                     }
                 },
+                OpKind.FnRef => fail VmError { msg: "fnref unsupported in vm" },
+                OpKind.CallIndirect => fail VmError { msg: "indirect call unsupported in vm" },
                 OpKind.Call => {
                     let call_args: Vec<Val> = []
                     for ai in 0..inst.arg_len.to_u64() {

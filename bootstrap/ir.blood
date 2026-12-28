@@ -48,6 +48,8 @@ pub enum OpKind {
     Select,
     Call,
     CallVoid,
+    FnRef,
+    CallIndirect,
     Intrinsic,
     Jump,
     Branch,

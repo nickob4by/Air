@@ -107,3 +107,24 @@ test "unifies Y57 as tcp_connect and migrates v8f32_splat to Y65" {
     let ll_y65 = emit_llvm(ok_y65, v_y65, false)?
     assert ll_y65.contains("insertelement <8 x float> poison, float %r0, i32 0")
 }
+
+test "verifies and emits FnRef (h) and CallIndirect (I)" {
+    let m_ok = parse(r"A1Fii:Bi:h1;Ii1(0);R2$Fii:Bi:ki1;!a0,1;R2")?
+    let v_ok = verify(m_ok)?
+    let ll_ok = emit_llvm(m_ok, v_ok, false)?
+    assert ll_ok.contains("getelementptr i8, ptr @f1, i64 0")
+    assert ll_ok.contains("call i64 %r1(i64 %r0)")
+
+    let m_void = parse(r"A1Fvi:Bi:h1;Iv1(0);R$Fvi:Bi:R")?
+    let v_void = verify(m_void)?
+    let ll_void = emit_llvm(m_void, v_void, false)?
+    assert ll_void.contains("call void %r1(i64 %r0)")
+
+    let m_oob = parse("A1Fpi:Bi:h9;R1")?
+    let r_oob = try { verify(m_oob)? }
+    assert r_oob is .Err(e) && e.code == 5
+
+    let m_bad_fp = parse("A1Fii:Bi:Ii0(0);R1")?
+    let r_bad_fp = try { verify(m_bad_fp)? }
+    assert r_bad_fp is .Err(e) && e.code == 4
+}

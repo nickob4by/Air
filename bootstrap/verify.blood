@@ -552,6 +552,24 @@ pub fn verify(m: Module) -> Verified fails { AirError } {
                         reg_types[base + inst.dst.to_u64()] = want_ret
                         cur_limit = inst.dst + 1
                     },
+                    OpKind.FnRef => {
+                        if inst.a.to_u64() >= m.funcs.len() { fail AirError { code: 5, at: ip } }
+                        reg_types[base + inst.dst.to_u64()] = TypeTag.Ptr
+                        cur_limit = inst.dst + 1
+                    },
+                    OpKind.CallIndirect => {
+                        let fpt = check_reg(inst.a, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                        if fpt != TypeTag.Ptr { fail AirError { code: 4, at: ip } }
+                        for ai in 0..inst.arg_len.to_u64() {
+                            let r = m.args[inst.arg_start.to_u64() + ai]
+                            let got = check_reg(r, f.reg_count, bi, cur_limit, def_blk.view_of(), dom.view_of(), words, base, reg_types.view_of(), ip)?
+                            if got == TypeTag.Void { fail AirError { code: 4, at: ip } }
+                        }
+                        if inst.ty != TypeTag.Void {
+                            reg_types[base + inst.dst.to_u64()] = inst.ty
+                            cur_limit = inst.dst + 1
+                        }
+                    },
                     OpKind.Call => {
                         if inst.a.to_u64() >= m.funcs.len() { fail AirError { code: 5, at: ip } }
                         let callee = m.funcs[inst.a.to_u64()]
