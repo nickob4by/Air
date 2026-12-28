@@ -154,3 +154,22 @@ test "verifies and emits libm math intrinsics Y70-Y79 and 16-bit LE ops Y80-Y81"
     assert ll16.contains("load i16, ptr")
     assert ll16.contains("store i16 ")
 }
+
+test "verifies and emits pure-Air Unix socket, memfd, mmap, and poll intrinsics Y82-Y90" {
+    let m = parse(r"A1Fippii:Bppii:Y82(0);Y83(4,0,2,3);Y84(4,0,2,1);Y85(0);Y86(7,2);Y87(7,2,3);Y88(9,2);Y89(1,3,2);Y90(4);Y90(7);R12")?
+    let v = verify(m)?
+    let ll = emit_llvm(m, v, false)?
+    assert ll.contains("@__air_unix_connect(")
+    assert ll.contains("@__air_unix_sendmsg(")
+    assert ll.contains("@__air_unix_recvmsg(")
+    assert ll.contains("@__air_memfd_create(")
+    assert ll.contains("@__air_ftruncate(")
+    assert ll.contains("@__air_mmap_fd(")
+    assert ll.contains("@__air_munmap(")
+    assert ll.contains("@__air_poll_fds(")
+    assert ll.contains("@__air_fd_close(")
+
+    let bad_mmap = parse("A1Fpii:Bii:Y87(0,1);R2")?
+    let r_bad = try { verify(bad_mmap)? }
+    assert r_bad is .Err(e) && e.code == 6
+}
