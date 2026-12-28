@@ -5367,7 +5367,13 @@ fn ^f29 vpppppppppppppppp
     let %r243 = ks" {\n"
     x^f6(%r15,%r1,%r243,%r16,%r29)
     w%r1,%r49,%r16
-    J@b44(%r16)
+    let %lcg_g = li%r1,%r18
+    let %lcg_ng = E%lcg_g,%r16
+    T%lcg_ng?@b43_lcg():@b44(%r16)
+  blk @b43_lcg
+    let %lcg_ok = c^f31(%r15,%r1,%r2,%r3,%r4,%r7,%r8,%r204)
+    let %lcg_hit = E%lcg_ok,%r31
+    T%lcg_hit?@b53():@b44(%r16)
   blk @b44 %r244:i
     let %r245 = L%r244,%r215
     T%r245?@b45():@b46()
@@ -8376,4 +8382,450 @@ fn ^f30 ippii
   blk @yes
     R%c1
   blk @no
+    R%c0
+
+fn ^f32 ipppii
+  blk @entry %blks:p %insts:p %i64s:p %blk_idx:i %reg:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c12 = ki12
+    let %bo = m%blk_idx,%c5
+    let %is_o = !a%bo,%c3
+    let %il_o = !a%bo,%c4
+    let %is = li%blks,%is_o
+    let %il = li%blks,%il_o
+    J@lp(%c0)
+  blk @lp %i:i
+    let %more = L%i,%il
+    T%more?@chk():@no()
+  blk @chk
+    let %ai = !a%is,%i
+    let %io = m%ai,%c12
+    let %op = li%insts,%io
+    let %ty_o = !a%io,%c1
+    let %ty = li%insts,%ty_o
+    let %dst_o = !a%io,%c3
+    let %dst = li%insts,%dst_o
+    let %is_c = E%op,%c0
+    T%is_c?@chk2():@nx()
+  blk @chk2
+    let %is_i = E%ty,%c0
+    T%is_i?@chk3():@nx()
+  blk @chk3
+    let %is_r = E%dst,%reg
+    T%is_r?@yes():@nx()
+  blk @nx
+    let %ni = !a%i,%c1
+    J@lp(%ni)
+  blk @yes
+    R%c1
+  blk @no
+    R%c0
+
+fn ^f33 ipppii
+  blk @entry %blks:p %insts:p %i64s:p %blk_idx:i %reg:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c12 = ki12
+    let %bo = m%blk_idx,%c5
+    let %is_o = !a%bo,%c3
+    let %il_o = !a%bo,%c4
+    let %is = li%blks,%is_o
+    let %il = li%blks,%il_o
+    J@lp(%c0)
+  blk @lp %i:i
+    let %more = L%i,%il
+    T%more?@chk():@no()
+  blk @chk
+    let %ai = !a%is,%i
+    let %io = m%ai,%c12
+    let %op = li%insts,%io
+    let %ty_o = !a%io,%c1
+    let %ty = li%insts,%ty_o
+    let %dst_o = !a%io,%c3
+    let %dst = li%insts,%dst_o
+    let %is_c = E%op,%c0
+    T%is_c?@chk2():@nx()
+  blk @chk2
+    let %is_i = E%ty,%c0
+    T%is_i?@chk3():@nx()
+  blk @chk3
+    let %is_r = E%dst,%reg
+    T%is_r?@yes():@nx()
+  blk @nx
+    let %ni = !a%i,%c1
+    J@lp(%ni)
+  blk @yes
+    let %a_o = !a%io,%c4
+    let %idx = li%insts,%a_o
+    let %val = li%i64s,%idx
+    R%val
+  blk @no
+    R%c0
+
+fn ^f31 ipppppppi
+  blk @entry %out:p %st:p %funcs:p %blks:p %insts:p %args:p %i64s:p %fi:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c5 = ki5
+    let %c6 = ki6
+    let %c7 = ki7
+    let %c8 = ki8
+    let %c11 = ki11
+    let %c12 = ki12
+    let %c19 = ki19
+    let %c30 = ki30
+    let %c31 = ki31
+    let %c32 = ki32
+    let %fo = m%fi,%c6
+    let %ret = li%funcs,%fo
+    let %r_ok = E%ret,%c0
+    T%r_ok?@chk_nblk():@fail()
+  blk @chk_nblk
+    let %bl_o = !a%fo,%c4
+    let %bl = li%funcs,%bl_o
+    let %n4 = E%bl,%c4
+    T%n4?@chk_blks():@fail()
+  blk @chk_blks
+    let %bs_o = !a%fo,%c3
+    let %bs = li%funcs,%bs_o
+    let %pl_o = !a%fo,%c2
+    let %plen = li%funcs,%pl_o
+    let %b1 = !a%bs,%c1
+    let %b2 = !a%bs,%c2
+    let %b3 = !a%bs,%c3
+    let %b0o = m%bs,%c5
+    let %b1o = m%b1,%c5
+    let %b2o = m%b2,%c5
+    let %b3o = m%b3,%c5
+    let %b1po = !a%b1o,%c1
+    let %b1p = li%blks,%b1po
+    let %ok_p = E%b1p,%c2
+    T%ok_p?@chk_l1():@fail()
+  blk @chk_l1
+    let %b0lo = !a%b0o,%c4
+    let %b0l = li%blks,%b0lo
+    let %ok_b0l = G%b0l,%c0
+    T%ok_b0l?@chk_l2():@fail()
+  blk @chk_l2
+    let %b1lo = !a%b1o,%c4
+    let %b1l = li%blks,%b1lo
+    let %ok_b1l = E%b1l,%c2
+    T%ok_b1l?@chk_l3():@fail()
+  blk @chk_l3
+    let %b2lo = !a%b2o,%c4
+    let %b2l = li%blks,%b2lo
+    let %ok_b2l = E%b2l,%c5
+    T%ok_b2l?@chk_l4():@fail()
+  blk @chk_l4
+    let %b3lo = !a%b3o,%c4
+    let %b3l = li%blks,%b3lo
+    let %ok_b3l = E%b3l,%c1
+    T%ok_b3l?@chk_j0():@fail()
+  blk @chk_j0
+    let %b0so = !a%b0o,%c3
+    let %b0s = li%blks,%b0so
+    let %j0_last = !s%b0l,%c1
+    let %j0_idx = !a%b0s,%j0_last
+    let %j0o = m%j0_idx,%c12
+    let %j0_op = li%insts,%j0o
+    let %j0_ao = !a%j0o,%c4
+    let %j0_a = li%insts,%j0_ao
+    let %j0_aso = !a%j0o,%c7
+    let %j0_as = li%insts,%j0_aso
+    let %j0_alo = !a%j0o,%c8
+    let %j0_al = li%insts,%j0_alo
+    let %ok_j0a = E%j0_op,%c30
+    T%ok_j0a?@chk_j0b():@fail()
+  blk @chk_j0b
+    let %ok_j0b = E%j0_a,%c1
+    T%ok_j0b?@chk_j0c():@fail()
+  blk @chk_j0c
+    let %ok_j0c = E%j0_al,%c2
+    T%ok_j0c?@chk_b1():@fail()
+  blk @chk_b1
+    let %init0 = li%args,%j0_as
+    let %j0_as1 = !a%j0_as,%c1
+    let %init1 = li%args,%j0_as1
+    let %b1ro = !a%b1o,%c2
+    let %p0 = li%blks,%b1ro
+    let %p1 = !a%p0,%c1
+    let %b1so = !a%b1o,%c3
+    let %b1s = li%blks,%b1so
+    let %ci_o = m%b1s,%c12
+    let %ci_op = li%insts,%ci_o
+    let %ci_dst_o = !a%ci_o,%c3
+    let %ci_dst = li%insts,%ci_dst_o
+    let %ci_a_o = !a%ci_o,%c4
+    let %cnt_reg = li%insts,%ci_a_o
+    let %ci_b_o = !a%ci_o,%c5
+    let %ci_b = li%insts,%ci_b_o
+    let %br_i = !a%b1s,%c1
+    let %br_o = m%br_i,%c12
+    let %br_op = li%insts,%br_o
+    let %br_a_o = !a%br_o,%c4
+    let %br_a = li%insts,%br_a_o
+    let %br_b_o = !a%br_o,%c5
+    let %br_b = li%insts,%br_b_o
+    let %br_c_o = !a%br_o,%c6
+    let %br_c = li%insts,%br_c_o
+    let %ok_ci = E%ci_op,%c19
+    T%ok_ci?@chk_br1():@fail()
+  blk @chk_br1
+    let %ok_br1 = E%br_op,%c31
+    T%ok_br1?@chk_br2():@fail()
+  blk @chk_br2
+    let %ok_br2 = E%br_a,%ci_dst
+    T%ok_br2?@chk_br3():@fail()
+  blk @chk_br3
+    let %ok_br3 = E%br_b,%c2
+    T%ok_br3?@chk_br4():@fail()
+  blk @chk_br4
+    let %ok_br4 = E%br_c,%c3
+    T%ok_br4?@chk_z():@fail()
+  blk @chk_z
+    let %hz = c^f32(%blks,%insts,%i64s,%bs,%ci_b)
+    let %hz_ok = E%hz,%c1
+    T%hz_ok?@chk_zv():@fail()
+  blk @chk_zv
+    let %zv = c^f33(%blks,%insts,%i64s,%bs,%ci_b)
+    let %zv_ok = E%zv,%c0
+    T%zv_ok?@chk_roles():@fail()
+  blk @chk_roles
+    let %is_p0 = E%cnt_reg,%p0
+    T%is_p0?@role0():@role1_chk()
+  blk @role0
+    J@chk_b3(%p1,%init0,%init1)
+  blk @role1_chk
+    let %is_p1 = E%cnt_reg,%p1
+    T%is_p1?@role1():@fail()
+  blk @role1
+    J@chk_b3(%p0,%init1,%init0)
+  blk @chk_b3 %st_reg:i %n_init:i %s_init:i
+    let %b3so = !a%b3o,%c3
+    let %b3s = li%blks,%b3so
+    let %r3o = m%b3s,%c12
+    let %r3_op = li%insts,%r3o
+    let %r3_ao = !a%r3o,%c4
+    let %r3_a = li%insts,%r3_ao
+    let %ok_r3 = E%r3_op,%c32
+    T%ok_r3?@chk_r3a():@fail()
+  blk @chk_r3a
+    let %ok_r3a = E%r3_a,%st_reg
+    T%ok_r3a?@chk_b2():@fail()
+  blk @chk_b2
+    let %b2so = !a%b2o,%c3
+    let %b2s = li%blks,%b2so
+    let %m_o = m%b2s,%c12
+    let %a_i = !a%b2s,%c1
+    let %a_o = m%a_i,%c12
+    let %n_i = !a%b2s,%c2
+    let %n_o = m%n_i,%c12
+    let %s_i = !a%b2s,%c3
+    let %s_o = m%s_i,%c12
+    let %j2_i = !a%b2s,%c4
+    let %j2_o = m%j2_i,%c12
+    let %m_op = li%insts,%m_o
+    let %a_op = li%insts,%a_o
+    let %n_op = li%insts,%n_o
+    let %s_op = li%insts,%s_o
+    let %j2_op = li%insts,%j2_o
+    let %ok_m = E%m_op,%c8
+    T%ok_m?@ok_b2a():@fail()
+  blk @ok_b2a
+    let %ok_a = E%a_op,%c6
+    T%ok_a?@ok_b2b():@fail()
+  blk @ok_b2b
+    let %ok_n = E%n_op,%c11
+    T%ok_n?@ok_b2c():@fail()
+  blk @ok_b2c
+    let %ok_s = E%s_op,%c7
+    T%ok_s?@ok_b2d():@fail()
+  blk @ok_b2d
+    let %ok_j2 = E%j2_op,%c30
+    T%ok_j2?@ok_b2e():@fail()
+  blk @ok_b2e
+    let %m_d_o = !a%m_o,%c3
+    let %m_d = li%insts,%m_d_o
+    let %m_a_o = !a%m_o,%c4
+    let %m_a = li%insts,%m_a_o
+    let %m_b_o = !a%m_o,%c5
+    let %m_b = li%insts,%m_b_o
+    let %a_d_o = !a%a_o,%c3
+    let %a_d = li%insts,%a_d_o
+    let %a_a_o = !a%a_o,%c4
+    let %a_a = li%insts,%a_a_o
+    let %a_b_o = !a%a_o,%c5
+    let %a_b = li%insts,%a_b_o
+    let %n_d_o = !a%n_o,%c3
+    let %n_d = li%insts,%n_d_o
+    let %n_a_o = !a%n_o,%c4
+    let %n_a = li%insts,%n_a_o
+    let %n_b_o = !a%n_o,%c5
+    let %n_b = li%insts,%n_b_o
+    let %s_d_o = !a%s_o,%c3
+    let %s_d = li%insts,%s_d_o
+    let %s_a_o = !a%s_o,%c4
+    let %s_a = li%insts,%s_a_o
+    let %s_b_o = !a%s_o,%c5
+    let %s_b = li%insts,%s_b_o
+    let %j2_a_o = !a%j2_o,%c4
+    let %j2_a = li%insts,%j2_a_o
+    let %j2_as_o = !a%j2_o,%c7
+    let %j2_as = li%insts,%j2_as_o
+    let %j2_al_o = !a%j2_o,%c8
+    let %j2_al = li%insts,%j2_al_o
+    let %ok_ma = E%m_a,%st_reg
+    T%ok_ma?@w1():@fail()
+  blk @w1
+    let %ok_aa = E%a_a,%m_d
+    T%ok_aa?@w2():@fail()
+  blk @w2
+    let %ok_na = E%n_a,%a_d
+    T%ok_na?@w3():@fail()
+  blk @w3
+    let %ok_sa = E%s_a,%cnt_reg
+    T%ok_sa?@w4():@fail()
+  blk @w4
+    let %ok_j2t = E%j2_a,%c1
+    T%ok_j2t?@w5():@fail()
+  blk @w5
+    let %ok_j2l = E%j2_al,%c2
+    T%ok_j2l?@w6():@fail()
+  blk @w6
+    let %ja0 = li%args,%j2_as
+    let %j2_as1 = !a%j2_as,%c1
+    let %ja1 = li%args,%j2_as1
+    let %is_p0b = E%cnt_reg,%p0
+    T%is_p0b?@wa0():@wa1()
+  blk @wa0
+    let %ok_wa0a = E%ja0,%s_d
+    T%ok_wa0a?@wa0b():@fail()
+  blk @wa0b
+    let %ok_wa0b = E%ja1,%n_d
+    T%ok_wa0b?@chk_consts():@fail()
+  blk @wa1
+    let %ok_wa1a = E%ja0,%n_d
+    T%ok_wa1a?@wa1b():@fail()
+  blk @wa1b
+    let %ok_wa1b = E%ja1,%s_d
+    T%ok_wa1b?@chk_consts():@fail()
+  blk @chk_consts
+    let %ha = c^f32(%blks,%insts,%i64s,%bs,%m_b)
+    let %hc = c^f32(%blks,%insts,%i64s,%bs,%a_b)
+    let %hm = c^f32(%blks,%insts,%i64s,%bs,%n_b)
+    let %hs = c^f32(%blks,%insts,%i64s,%bs,%s_b)
+    let %ha_ok = E%ha,%c1
+    T%ha_ok?@cc2():@fail()
+  blk @cc2
+    let %hc_ok = E%hc,%c1
+    T%hc_ok?@cc3():@fail()
+  blk @cc3
+    let %hm_ok = E%hm,%c1
+    T%hm_ok?@cc4():@fail()
+  blk @cc4
+    let %hs_ok = E%hs,%c1
+    T%hs_ok?@cc5():@fail()
+  blk @cc5
+    let %a_val = c^f33(%blks,%insts,%i64s,%bs,%m_b)
+    let %c_val = c^f33(%blks,%insts,%i64s,%bs,%a_b)
+    let %mask_val = c^f33(%blks,%insts,%i64s,%bs,%n_b)
+    let %step_val = c^f33(%blks,%insts,%i64s,%bs,%s_b)
+    let %st_ok = E%step_val,%c1
+    T%st_ok?@cc6():@fail()
+  blk @cc6
+    let %mp = G%mask_val,%c0
+    T%mp?@cc7():@fail()
+  blk @cc7
+    let %mp1 = !a%mask_val,%c1
+    let %pow = A%mask_val,%mp1
+    let %pow_ok = E%pow,%c0
+    T%pow_ok?@chk_inits():@fail()
+  blk @chk_inits
+    let %hn = c^f32(%blks,%insts,%i64s,%bs,%n_init)
+    let %hs0 = c^f32(%blks,%insts,%i64s,%bs,%s_init)
+    let %hn_ok = E%hn,%c1
+    T%hn_ok?@ci_s():@ci_np()
+  blk @ci_np
+    let %np_ok = L%n_init,%plen
+    T%np_ok?@ci_s():@fail()
+  blk @ci_s
+    let %hs0_ok = E%hs0,%c1
+    T%hs0_ok?@emit():@ci_sp()
+  blk @ci_sp
+    let %sp_ok = L%s_init,%plen
+    T%sp_ok?@emit():@fail()
+  blk @emit
+    let %s_hdr = ks"b0:\n  %lcg_n0 = add i64 0, "
+    let %l_hdr = ki27
+    x^f6(%out,%st,%s_hdr,%c0,%l_hdr)
+    T%hn_ok?@em_nc():@em_nr()
+  blk @em_nc
+    let %nv = c^f33(%blks,%insts,%i64s,%bs,%n_init)
+    x^f4(%out,%st,%nv)
+    J@em_s0()
+  blk @em_nr
+    let %s_rp = ks"%r"
+    let %l_rp = ki2
+    x^f6(%out,%st,%s_rp,%c0,%l_rp)
+    x^f3(%out,%st,%n_init)
+    J@em_s0()
+  blk @em_s0
+    let %s_s0 = ks"\n  %lcg_s0 = add i64 0, "
+    let %l_s0 = ki24
+    x^f6(%out,%st,%s_s0,%c0,%l_s0)
+    T%hs0_ok?@em_sc():@em_sr()
+  blk @em_sc
+    let %sv = c^f33(%blks,%insts,%i64s,%bs,%s_init)
+    x^f4(%out,%st,%sv)
+    J@em_body()
+  blk @em_sr
+    let %s_rp2 = ks"%r"
+    let %l_rp2 = ki2
+    x^f6(%out,%st,%s_rp2,%c0,%l_rp2)
+    x^f3(%out,%st,%s_init)
+    J@em_body()
+  blk @em_body
+    let %s_p1 = ks"\n  %lcg_pos = icmp sgt i64 %lcg_n0, 0\n  br i1 %lcg_pos, label %lcg_hdr, label %lcg_ret0\nlcg_ret0:\n  ret i64 %lcg_s0\nlcg_hdr:\n  %k = phi i64 [ %lcg_n0, %b0 ], [ %k_next, %lcg_step ]\n  %acc_a = phi i64 [ 1, %b0 ], [ %acc_a_next, %lcg_step ]\n  %acc_c = phi i64 [ 0, %b0 ], [ %acc_c_next, %lcg_step ]\n  %cur_a = phi i64 [ "
+    let %l_p1 = ki318
+    x^f6(%out,%st,%s_p1,%c0,%l_p1)
+    x^f4(%out,%st,%a_val)
+    let %s_p2 = ks", %b0 ], [ %cur_a_next, %lcg_step ]\n  %cur_c = phi i64 [ "
+    let %l_p2 = ki57
+    x^f6(%out,%st,%s_p2,%c0,%l_p2)
+    x^f4(%out,%st,%c_val)
+    let %s_p3 = ks", %b0 ], [ %cur_c_next, %lcg_step ]\n  %k_nz = icmp ne i64 %k, 0\n  br i1 %k_nz, label %lcg_step, label %lcg_done\nlcg_step:\n  %k_odd_i = and i64 %k, 1\n  %k_odd = icmp ne i64 %k_odd_i, 0\n  %ta1 = mul i64 %cur_a, %acc_a\n  %ta1m = and i64 %ta1, "
+    let %l_p3 = ki240
+    x^f6(%out,%st,%s_p3,%c0,%l_p3)
+    x^f4(%out,%st,%mask_val)
+    let %s_p4 = ks"\n  %tc1 = mul i64 %cur_a, %acc_c\n  %tc2 = add i64 %tc1, %cur_c\n  %tc2m = and i64 %tc2, "
+    let %l_p4 = ki87
+    x^f6(%out,%st,%s_p4,%c0,%l_p4)
+    x^f4(%out,%st,%mask_val)
+    let %s_p5 = ks"\n  %acc_a_next = select i1 %k_odd, i64 %ta1m, i64 %acc_a\n  %acc_c_next = select i1 %k_odd, i64 %tc2m, i64 %acc_c\n  %nc1 = mul i64 %cur_a, %cur_c\n  %nc2 = add i64 %nc1, %cur_c\n  %cur_c_next = and i64 %nc2, "
+    let %l_p5 = ki205
+    x^f6(%out,%st,%s_p5,%c0,%l_p5)
+    x^f4(%out,%st,%mask_val)
+    let %s_p6 = ks"\n  %na1 = mul i64 %cur_a, %cur_a\n  %cur_a_next = and i64 %na1, "
+    let %l_p6 = ki63
+    x^f6(%out,%st,%s_p6,%c0,%l_p6)
+    x^f4(%out,%st,%mask_val)
+    let %s_p7 = ks"\n  %k_next = lshr i64 %k, 1\n  br label %lcg_hdr\nlcg_done:\n  %fin1 = mul i64 %acc_a, %lcg_s0\n  %fin2 = add i64 %fin1, %acc_c\n  %finm = and i64 %fin2, "
+    let %l_p7 = ki149
+    x^f6(%out,%st,%s_p7,%c0,%l_p7)
+    x^f4(%out,%st,%mask_val)
+    let %s_p8 = ks"\n  ret i64 %finm\n"
+    let %l_p8 = ki17
+    x^f6(%out,%st,%s_p8,%c0,%l_p8)
+    R%c1
+  blk @fail
     R%c0
