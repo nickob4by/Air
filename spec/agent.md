@@ -21,7 +21,7 @@ A1<fn>($<fn>)*
 - `E` `N` `L` `G` (comparisons → `q`; `E`/`N` allow `p`)
 - `l<ty><p>,<i>` (typed elem load) · `g<p>,<i>` (byte load zext→`i`) · `z<p>,<i>` (byte ptr offset `p+i→p`)
 - `C<ty><r>` (scalar cast: `i<->u`, `i/u<->f`, `q<->i/u`, `p<->i/u`, `p->q`, same→same) · `Q<c>,<t>,<f>` (branchless select)
-- `c<fn>(<args>)` (call non-void fn)
+- `c<fn>(<args>)` (call non-void fn) · `h<fn>` (function pointer ref → `p`) · `I<ret><fp>(<args>)` (indirect call through `p`, `ret=v` allocates no reg)
 - `Y<id>(<args>)` — OS/libc/CPU intrinsics:
   - `Y0(n)->p` malloc · `Y1(path,mode)->p` fopen · `Y2(buf,n,fp)->i` fread · `Y3(buf,n,fp)->i` fwrite · `Y4(fp)->i` fclose · `Y5(cmd)->i` system
   - `Y6()->i` argc · `Y7(i)->p` argv[i] (bounds-checked) · `Y8(p)->i` free · `Y9(buf,n)->i` stdout · `Y10(buf,n)->i` stderr · `Y11(n)->p` calloc(n,1)
@@ -30,7 +30,8 @@ A1<fn>($<fn>)*
   - Unaligned LE byte-offset: `Y24(p,off)->u` load64 · `Y25(p,off)->u` load32 · `Y26(p,off,v)->i` store64 · `Y27(p,off,v)->i` store32
   - SIMD AVX2 (`W`=`v4i64`, `D`=`v4f64`; all pure except `Y30`–`Y32`): `Y28(x)->W` splat · `Y29(x)->D` splat · `Y30(p,off)->W` load · `Y31(p,off)->D` load · `Y32(p,off,v)->i` store · `Y33(v,lane)->i` extract · `Y34(v,lane)->f` extract · `Y35(v)->i` hsum · `Y36(v)->f` hsum · `Y37(a,b,c)->D` vfma
   - Clock & process pipe (v0.5.2): `Y38()->i` monotonic clock ns (QPC) · `Y39(cmd)->p` popen `"rb"` · `Y40(fp)->i` pclose (exit code)
-  - OS / FS / TCP (v0.6, Windows UTF-8): `Y41(dir)->p` dir_open · `Y42(it,name_buf,meta3)->i` dir_next · `Y43(it)->i` dir_close · `Y44(path,meta3)->i` stat · `Y45(path)->i` mkdir · `Y46(path)->i` remove · `Y47(old,new)->i` rename · `Y48(host,port)->i` tcp_listen · `Y49(lfd)->i` tcp_accept · `Y50(fd,buf,n)->i` tcp_recv · `Y51(fd,buf,n)->i` tcp_send · `Y52(fd)->i` tcp_close · `Y53(ms)->i` sleep_ms · `Y54()->i` epoch_s · `Y55(path,args)->i` shell_open · `Y56(fd,ms)->i` tcp_poll
+  - OS / FS / TCP (v0.6, Windows UTF-8): `Y41(dir)->p` dir_open · `Y42(it,name_buf,meta3)->i` dir_next · `Y43(it)->i` dir_close · `Y44(path,meta3)->i` stat · `Y45(path)->i` mkdir · `Y46(path)->i` remove · `Y47(old,new)->i` rename · `Y48(host,port)->i` tcp_listen · `Y49(lfd)->i` tcp_accept · `Y50(fd,buf,n)->i` tcp_recv · `Y51(fd,buf,n)->i` tcp_send · `Y52(fd)->i` tcp_close · `Y53(ms)->i` sleep_ms · `Y54()->i` epoch_s · `Y55(path,args)->i` shell_open · `Y56(fd,ms)->i` tcp_poll · `Y57(host,port)->i` tcp_connect
+  - Vector / Threads / Math / LE16 / Desktop OS (bootstrap unified): `Y63(fid,ctx)->i` thread_spawn · `Y64(handle)->i` thread_join · `Y65(x:e)->V` v8f32_splat · `Y70`–`Y79` pure `libm` (`floor`, `ceil`, `round`, `sin`, `cos`, `atan2(y,x)`, `pow(x,y)`, `exp`, `log`, `fabs`) · `Y80(p,off)->u` load16_le · `Y81(p,off,v)->i` store16_le · `Y82(path)->i` unix_connect · `Y83(fd,buf,len,pass_fd)->i` unix_sendmsg · `Y84(fd,buf,len,out_fd_ptr)->i` unix_recvmsg · `Y85(name)->i` memfd_create · `Y86(fd,sz)->i` ftruncate · `Y87(fd,sz,prot)->p` mmap_fd · `Y88(p,sz)->i` munmap · `Y89(fds,n,ms)->i` poll_fds · `Y90(fd)->i` fd_close
   - Calling `Y6`/`Y7` with `F..` (`f0()->i`) runs in raw CLI mode (exit code = `f0` return value).
 
 **Void (no reg):** `w<p>,<i>,<v>` (typed store) · `p<p>,<i>,<v>` (byte store) · `x<fn>(<args>)` (call void fn)
