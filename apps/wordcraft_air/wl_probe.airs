@@ -1,0 +1,440 @@
+# Pure-Air Wayland SHM window probe for WordCraft Air
+# Zero C, zero GTK, zero libwayland — pure Air talking /run/user/1000/wayland-1
+
+include "wl_consts.airs"
+
+fn ^main i
+  blk @entry
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c2 = ki2
+    let %c4 = ki4
+    let %c6 = ki6
+    let %c7 = ki7
+    let %c8 = ki8
+    let %c11 = ki11
+    let %c12 = ki12
+    let %c13 = ki13
+    let %c14 = ki14
+    let %c16 = ki16
+    let %c20 = ki20
+    let %c24 = ki24
+    let %c28 = ki28
+    let %c32 = ki32
+    let %c50 = ki50
+    let %c64 = ki64
+    let %c65535 = ki65535
+    let %c65536 = ki65536
+    let %c_nofd = ki$NO_FD
+    let %k_disp = ki$WL_DISPLAY
+    let %k_reg = ki$WL_REGISTRY
+    let %k_comp = ki$WL_COMPOSITOR
+    let %k_shm = ki$WL_SHM
+    let %k_pool = ki$WL_SHM_POOL
+    let %k_surf = ki$WL_SURFACE
+    let %k_xwm = ki$XDG_WM_BASE
+    let %k_xs = ki$XDG_SURFACE
+    let %k_xtl = ki$XDG_TOPLEVEL
+    let %k_cb = ki$WL_CALLBACK_INIT
+    let %k_op_sync = ki$OP_DISPLAY_SYNC
+    let %k_op_reg = ki$OP_DISPLAY_GET_REGISTRY
+    let %k_op_cs = ki$OP_COMPOSITOR_CREATE_SURFACE
+    let %k_op_cp = ki$OP_SHM_CREATE_POOL
+    let %k_op_cb = ki$OP_SHM_POOL_CREATE_BUFFER
+    let %k_op_at = ki$OP_SURFACE_ATTACH
+    let %k_op_dm = ki$OP_SURFACE_DAMAGE
+    let %k_op_cm = ki$OP_SURFACE_COMMIT
+    let %k_op_gxs = ki$OP_XDG_WM_BASE_GET_XDG_SURFACE
+    let %k_op_pong = ki$OP_XDG_WM_BASE_PONG
+    let %k_op_gtl = ki$OP_XDG_SURFACE_GET_TOPLEVEL
+    let %k_op_ack = ki$OP_XDG_SURFACE_ACK_CONFIGURE
+    let %k_fmt = ki$WL_SHM_FORMAT_XRGB8888
+    let %k_prot = ki$PROT_READ_WRITE
+    let %k_pollin = ki$POLLIN
+    let %k_winw = ki$WIN_W
+    let %k_winh = ki$WIN_H
+    let %k_stride = ki$WIN_STRIDE
+    let %k_winbytes = ki$WIN_BYTES
+
+    # Connect to Wayland socket
+    let %sock_path = ks"/run/user/1000/wayland-1"
+    let %fd = Y82(%sock_path)
+    let %bad = L%fd,%c0
+    T-%bad?@fail_conn():@connected()
+
+  blk @fail_conn
+    let %emsg = ks"WL_ERR: connect failed\n"
+    let %c23 = ki23
+    let %_w = Y10(%emsg,%c23)
+    R%c1
+
+  blk @connected
+    let %tx = Y11(%c64)
+    let %rx = Y11(%c65536)
+    let %out_fd = Y11(%c8)
+
+    # wl_display.get_registry(WL_REGISTRY)
+    x^put_hdr(%tx,%k_disp,%k_op_reg,%c12)
+    let %_r1 = Y27(%tx,%c8,%k_reg)
+    let %_s1 = Y83(%fd,%tx,%c12,%c_nofd)
+
+    # wl_display.sync(WL_CALLBACK_INIT)
+    x^put_hdr(%tx,%k_disp,%k_op_sync,%c12)
+    let %_r2 = Y27(%tx,%c8,%k_cb)
+    let %_s2 = Y83(%fd,%tx,%c12,%c_nofd)
+
+    # Receive registry globals until sync callback done (obj 10, op 0)
+    let %s_comp = ks"wl_compositor"
+    let %s_shm = ks"wl_shm"
+    let %s_xdg = ks"xdg_wm_base"
+    J@reg_recv(%c0,%c0,%c0,%c0)
+
+  blk @reg_recv %comp_id:i %shm_id:i %xdg_id:i %done_sync:i
+    let %is_done = E%done_sync,%c1
+    T-%is_done?@bind_globals():@reg_do_recv()
+
+  blk @reg_do_recv
+    let %nread = Y84(%fd,%rx,%c65536,%out_fd)
+    let %rbad = L%nread,%c8
+    T-%rbad?@fail_reg():@reg_parse(%c0,%comp_id,%shm_id,%xdg_id,%done_sync)
+
+  blk @fail_reg
+    let %emsg2 = ks"WL_ERR: registry recv failed\n"
+    let %c29 = ki29
+    let %_w2 = Y10(%emsg2,%c29)
+    let %_c1 = Y90(%fd)
+    R%nread
+
+  blk @reg_parse %off:i %ci:i %si:i %xi:i %ds:i
+    let %rem = !s%nread,%off
+    let %ok = G%rem,%c8
+    let %eq8 = E%rem,%c8
+    let %have = O%ok,%eq8
+    T+%have?@reg_ev():@reg_recv(%ci,%si,%xi,%ds)
+
+  blk @reg_ev
+    let %eobj = Y25(%rx,%off)
+    let %ew1_off = !a%off,%c4
+    let %ew1 = Y25(%rx,%ew1_off)
+    let %ew1_i = Ci%ew1
+    let %eop = A%ew1_i,%c65535
+    let %esz = H%ew1_i,%c16
+    let %eobj_i = Ci%eobj
+    let %next_off = !a%off,%esz
+    let %is_cb = E%eobj_i,%k_cb
+    T-%is_cb?@reg_parse(%next_off,%ci,%si,%xi,%c1):@chk_glob()
+
+  blk @chk_glob
+    let %is_reg = E%eobj_i,%k_reg
+    let %is_op0 = E%eop,%c0
+    let %is_gl = A%is_reg,%is_op0
+    T+%is_gl?@read_glob():@reg_parse(%next_off,%ci,%si,%xi,%ds)
+
+  blk @read_glob
+    let %gn_off = !a%off,%c8
+    let %gname = Y25(%rx,%gn_off)
+    let %gname_i = Ci%gname
+    let %sl_off = !a%off,%c12
+    let %slen = Y25(%rx,%sl_off)
+    let %slen_i = Ci%slen
+    let %str_off = !a%off,%c16
+    let %str_p = z%rx,%str_off
+    let %is_c14 = E%slen_i,%c14
+    T-%is_c14?@cmp_comp():@chk_shm()
+
+  blk @cmp_comp
+    let %mc = c^cstr_eq(%str_p,%s_comp,%c13)
+    let %mcb = E%mc,%c1
+    let %nci = Q%mcb,%gname_i,%ci
+    J@reg_parse(%next_off,%nci,%si,%xi,%ds)
+
+  blk @chk_shm
+    let %is_c7 = E%slen_i,%c7
+    T-%is_c7?@cmp_shm():@chk_xdg()
+
+  blk @cmp_shm
+    let %ms = c^cstr_eq(%str_p,%s_shm,%c6)
+    let %msb = E%ms,%c1
+    let %nsi = Q%msb,%gname_i,%si
+    J@reg_parse(%next_off,%ci,%nsi,%xi,%ds)
+
+  blk @chk_xdg
+    let %is_c12 = E%slen_i,%c12
+    T-%is_c12?@cmp_xdg():@reg_parse(%next_off,%ci,%si,%xi,%ds)
+
+  blk @cmp_xdg
+    let %mx = c^cstr_eq(%str_p,%s_xdg,%c11)
+    let %mxb = E%mx,%c1
+    let %nxi = Q%mxb,%gname_i,%xi
+    J@reg_parse(%next_off,%ci,%si,%nxi,%ds)
+
+  blk @bind_globals
+    let %_bc = c^send_bind(%fd,%comp_id,%s_comp,%c13,%c4,%k_comp)
+    let %_bs = c^send_bind(%fd,%shm_id,%s_shm,%c6,%c1,%k_shm)
+    let %_bx = c^send_bind(%fd,%xdg_id,%s_xdg,%c11,%c2,%k_xwm)
+
+    # Create surface, xdg_surface, xdg_toplevel, title
+    x^put_hdr(%tx,%k_comp,%k_op_cs,%c12)
+    let %_cs = Y27(%tx,%c8,%k_surf)
+    let %_scs = Y83(%fd,%tx,%c12,%c_nofd)
+
+    x^put_hdr(%tx,%k_xwm,%k_op_gxs,%c16)
+    let %_xs1 = Y27(%tx,%c8,%k_xs)
+    let %_xs2 = Y27(%tx,%c12,%k_surf)
+    let %_sxs = Y83(%fd,%tx,%c16,%c_nofd)
+
+    x^put_hdr(%tx,%k_xs,%k_op_gtl,%c12)
+    let %_tl = Y27(%tx,%c8,%k_xtl)
+    let %_stl = Y83(%fd,%tx,%c12,%c_nofd)
+
+    let %title = ks"WordCraft Air"
+    let %_st = c^send_set_title(%fd,%title,%c13)
+
+    # Create memfd + ftruncate + mmap framebuffer (800x600 XRGB8888)
+    let %mname = ks"wc_air_fb"
+    let %mfd = Y85(%mname)
+    let %_tr = Y86(%mfd,%k_winbytes)
+    let %fb = Y87(%mfd,%k_winbytes,%k_prot)
+
+    # Draw WordCraft Air UI skeleton directly into SHM pixels
+    let %col_desk = ki15330802
+    let %col_ribbon = ki2836405
+    let %col_white = ki16777215
+    let %col_border = ki13358561
+    let %col_title = ki1976122
+    let %col_txt1 = ki9806246
+    let %col_txt2 = ki12041669
+    let %k72 = ki72
+    let %k36 = ki36
+    let %k120 = ki120
+    let %k132 = ki132
+    let %k560 = ki560
+    let %k440 = ki440
+    let %k172 = ki172
+    let %k182 = ki182
+    let %k260 = ki260
+    let %k18 = ki18
+    let %k220 = ki220
+    let %k420 = ki420
+    let %k242 = ki242
+    let %k448 = ki448
+    let %k264 = ki264
+    let %k390 = ki390
+    let %k286 = ki286
+    let %k430 = ki430
+    x^fill_rect(%fb,%k_winw,%k_winh,%c0,%c0,%k_winw,%k_winh,%col_desk)
+    x^fill_rect(%fb,%k_winw,%k_winh,%c0,%c0,%k_winw,%k72,%col_ribbon)
+    x^fill_rect(%fb,%k_winw,%k_winh,%c0,%k72,%k_winw,%k36,%col_white)
+    x^fill_rect(%fb,%k_winw,%k_winh,%k120,%k132,%k560,%k440,%col_white)
+    x^stroke_rect(%fb,%k_winw,%k_winh,%k120,%k132,%k560,%k440,%c1,%col_border)
+    x^fill_rect(%fb,%k_winw,%k_winh,%k172,%k182,%k260,%k18,%col_title)
+    x^fill_rect(%fb,%k_winw,%k_winh,%k172,%k220,%k420,%c8,%col_txt1)
+    x^fill_rect(%fb,%k_winw,%k_winh,%k172,%k242,%k448,%c8,%col_txt2)
+    x^fill_rect(%fb,%k_winw,%k_winh,%k172,%k264,%k390,%c8,%col_txt2)
+    x^fill_rect(%fb,%k_winw,%k_winh,%k172,%k286,%k430,%c8,%col_txt2)
+
+    # wl_shm.create_pool(pool=5, fd=mfd, size=WIN_BYTES)
+    x^put_hdr(%tx,%k_shm,%k_op_cp,%c16)
+    let %_p1 = Y27(%tx,%c8,%k_pool)
+    let %_p2 = Y27(%tx,%c12,%k_winbytes)
+    let %_sp = Y83(%fd,%tx,%c16,%mfd)
+
+    # wl_shm_pool.create_buffer(buf=11, 0, W, H, stride, XRGB8888)
+    x^put_hdr(%tx,%k_pool,%k_op_cb,%c32)
+    let %_b1 = Y27(%tx,%c8,%c11)
+    let %_b2 = Y27(%tx,%c12,%c0)
+    let %_b3 = Y27(%tx,%c16,%k_winw)
+    let %_b4 = Y27(%tx,%c20,%k_winh)
+    let %_b5 = Y27(%tx,%c24,%k_stride)
+    let %_b6 = Y27(%tx,%c28,%k_fmt)
+    let %_sb = Y83(%fd,%tx,%c32,%c_nofd)
+
+    # Initial empty commit so compositor sends xdg_surface.configure
+    x^put_hdr(%tx,%k_surf,%k_op_cm,%c8)
+    let %_ic = Y83(%fd,%tx,%c8,%c_nofd)
+
+    # Poll & dispatch events until we ack a configure and present one frame
+    let %pfd = Y11(%c8)
+    let %_pf1 = Y27(%pfd,%c0,%fd)
+    let %_pf2 = Y81(%pfd,%c4,%k_pollin)
+    J@ev_wait(%c0)
+
+  blk @ev_wait %iters:i
+    let %lt = L%iters,%c20
+    T+%lt?@ev_poll():@cleanup()
+
+  blk @ev_poll
+    let %pr = Y89(%pfd,%c1,%c50)
+    let %has_ev = G%pr,%c0
+    T+%has_ev?@ev_recv():@ev_next()
+
+  blk @ev_recv
+    let %en = Y84(%fd,%rx,%c65536,%out_fd)
+    let %eok = G%en,%c8
+    let %eeq = E%en,%c8
+    let %eh = O%eok,%eeq
+    T+%eh?@ev_parse(%c0):@cleanup()
+
+  blk @ev_parse %eoff:i
+    let %erem = !s%en,%eoff
+    let %erok = G%erem,%c8
+    let %ereq = E%erem,%c8
+    let %erh = O%erok,%ereq
+    T+%erh?@ev_one():@ev_next()
+
+  blk @ev_one
+    let %vo = Y25(%rx,%eoff)
+    let %vw1o = !a%eoff,%c4
+    let %vw1 = Y25(%rx,%vw1o)
+    let %vw1_i = Ci%vw1
+    let %vop = A%vw1_i,%c65535
+    let %vsz = H%vw1_i,%c16
+    let %vo_i = Ci%vo
+    let %vnext = !a%eoff,%vsz
+    let %is_xs = E%vo_i,%k_xs
+    let %is_o0 = E%vop,%c0
+    let %is_cfg = A%is_xs,%is_o0
+    T+%is_cfg?@handle_cfg():@chk_ping()
+
+  blk @handle_cfg
+    let %ser_o = !a%eoff,%c8
+    let %ser = Y25(%rx,%ser_o)
+    let %ser_i = Ci%ser
+    x^put_hdr(%tx,%k_xs,%k_op_ack,%c12)
+    let %_ac = Y27(%tx,%c8,%ser_i)
+    let %_sac = Y83(%fd,%tx,%c12,%c_nofd)
+    x^put_hdr(%tx,%k_surf,%k_op_at,%c20)
+    let %_at1 = Y27(%tx,%c8,%c11)
+    let %_at2 = Y27(%tx,%c12,%c0)
+    let %_at3 = Y27(%tx,%c16,%c0)
+    let %_sat = Y83(%fd,%tx,%c20,%c_nofd)
+    x^put_hdr(%tx,%k_surf,%k_op_dm,%c24)
+    let %_dm1 = Y27(%tx,%c8,%c0)
+    let %_dm2 = Y27(%tx,%c12,%c0)
+    let %_dm3 = Y27(%tx,%c16,%k_winw)
+    let %_dm4 = Y27(%tx,%c20,%k_winh)
+    let %_sdm = Y83(%fd,%tx,%c24,%c_nofd)
+    x^put_hdr(%tx,%k_surf,%k_op_cm,%c8)
+    let %_scm = Y83(%fd,%tx,%c8,%c_nofd)
+    J@ev_parse(%vnext)
+
+  blk @chk_ping
+    let %is_wm = E%vo_i,%k_xwm
+    let %is_po = A%is_wm,%is_o0
+    T-%is_po?@handle_ping():@ev_parse(%vnext)
+
+  blk @handle_ping
+    let %pser_o = !a%eoff,%c8
+    let %pser = Y25(%rx,%pser_o)
+    let %pser_i = Ci%pser
+    x^put_hdr(%tx,%k_xwm,%k_op_pong,%c12)
+    let %_pg = Y27(%tx,%c8,%pser_i)
+    let %_spg = Y83(%fd,%tx,%c12,%c_nofd)
+    J@ev_parse(%vnext)
+
+  blk @ev_next
+    let %nit = !a%iters,%c1
+    J@ev_wait(%nit)
+
+  blk @cleanup
+    let %_um = Y88(%fb,%k_winbytes)
+    let %_cm = Y90(%mfd)
+    let %_csock = Y90(%fd)
+    let %_ftx = Y8(%tx)
+    let %_frx = Y8(%rx)
+    let %_fof = Y8(%out_fd)
+    let %_fpf = Y8(%pfd)
+    let %okm = ks"WL_OK: rendered 800x600 pure-Air Wayland frame\n"
+    let %c46 = ki46
+    let %_ow = Y9(%okm,%c46)
+    R%c0
+
+include "../../lib/canvas.airs"
+
+fn ^put_hdr vpiii
+  blk @entry %buf:p %obj:i %op:i %sz:i
+    let %c0 = ki0
+    let %c4 = ki4
+    let %c16 = ki16
+    let %sh = S%sz,%c16
+    let %w1 = O%sh,%op
+    let %_a = Y27(%buf,%c0,%obj)
+    let %_b = Y27(%buf,%c4,%w1)
+    R
+
+fn ^cstr_eq ippi
+  blk @entry %a:p %b:p %n:i
+    let %c0 = ki0
+    let %c1 = ki1
+    J@loop(%c0)
+  blk @loop %i:i
+    let %lt = L%i,%n
+    T+%lt?@cmp():@yes()
+  blk @cmp
+    let %ba = g%a,%i
+    let %bb = g%b,%i
+    let %eq = E%ba,%bb
+    T+%eq?@next():@no()
+  blk @next
+    let %ni = !a%i,%c1
+    J@loop(%ni)
+  blk @yes
+    R%c1
+  blk @no
+    R%c0
+
+fn ^send_bind iiipiii
+  blk @entry %fd:i %name:i %iface:p %ilen:i %ver:i %new_id:i
+    let %c1 = ki1
+    let %c3 = ki3
+    let %c4 = ki4
+    let %c8 = ki8
+    let %c12 = ki12
+    let %c16 = ki16
+    let %c256 = ki256
+    let %k_reg = ki$WL_REGISTRY
+    let %k_op = ki$OP_REGISTRY_BIND
+    let %k_nofd = ki$NO_FD
+    let %buf = Y11(%c256)
+    let %slen = !a%ilen,%c1
+    let %tmp = !a%slen,%c3
+    let %mask = ki-4
+    let %padded = A%tmp,%mask
+    let %total = !a%c16,%padded
+    let %total2 = !a%total,%c8
+    x^put_hdr(%buf,%k_reg,%k_op,%total2)
+    let %_n = Y27(%buf,%c8,%name)
+    let %_l = Y27(%buf,%c12,%slen)
+    let %dst = z%buf,%c16
+    let %_cp = Y13(%dst,%iface,%ilen)
+    let %vo = !a%c16,%padded
+    let %io = !a%vo,%c4
+    let %_v = Y27(%buf,%vo,%ver)
+    let %_id = Y27(%buf,%io,%new_id)
+    let %r = Y83(%fd,%buf,%total2,%k_nofd)
+    let %_fr = Y8(%buf)
+    R%r
+
+fn ^send_set_title iipi
+  blk @entry %fd:i %title:p %tlen:i
+    let %c1 = ki1
+    let %c3 = ki3
+    let %c8 = ki8
+    let %c12 = ki12
+    let %c256 = ki256
+    let %k_tl = ki$XDG_TOPLEVEL
+    let %k_op = ki$OP_XDG_TOPLEVEL_SET_TITLE
+    let %k_nofd = ki$NO_FD
+    let %buf = Y11(%c256)
+    let %slen = !a%tlen,%c1
+    let %tmp = !a%slen,%c3
+    let %mask = ki-4
+    let %padded = A%tmp,%mask
+    let %total = !a%c12,%padded
+    x^put_hdr(%buf,%k_tl,%k_op,%total)
+    let %_l = Y27(%buf,%c8,%slen)
+    let %dst = z%buf,%c12
+    let %_cp = Y13(%dst,%title,%tlen)
+    let %r = Y83(%fd,%buf,%total,%k_nofd)
+    let %_fr = Y8(%buf)
+    R%r

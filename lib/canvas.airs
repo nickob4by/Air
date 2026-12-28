@@ -1,0 +1,44 @@
+# Pure-Air XRGB8888 software framebuffer primitives (canvas.airs)
+# Used by pure-Air WordCraft and Wayland probes.
+
+fn ^fill_rect vpiiiiiii
+  blk @entry %fb:p %fbw:i %fbh:i %rx:i %ry:i %rw:i %rh:i %col:i
+    let %c0 = ki0
+    let %c1 = ki1
+    let %c4 = ki4
+    let %xend = !a%rx,%rw
+    let %yend = !a%ry,%rh
+    J@yloop(%ry)
+  blk @yloop %y:i
+    let %yok = L%y,%yend
+    T+%yok?@ybody():@done()
+  blk @ybody
+    let %row_off = !m%y,%fbw
+    J@xloop(%rx)
+  blk @xloop %x:i
+    let %xok = L%x,%xend
+    T+%xok?@xbody():@ynext()
+  blk @xbody
+    let %pix = !a%row_off,%x
+    let %boff = !m%pix,%c4
+    let %_s = Y27(%fb,%boff,%col)
+    let %nx = !a%x,%c1
+    J@xloop(%nx)
+  blk @ynext
+    let %ny = !a%y,%c1
+    J@yloop(%ny)
+  blk @done
+    R
+
+fn ^stroke_rect vpiiiiiiii
+  blk @entry %fb:p %fbw:i %fbh:i %rx:i %ry:i %rw:i %rh:i %t:i %col:i
+    let %c0 = ki0
+    let %bot_y = !a%ry,%rh
+    let %by = !s%bot_y,%t
+    let %right_x = !a%rx,%rw
+    let %rx2 = !s%right_x,%t
+    x^fill_rect(%fb,%fbw,%fbh,%rx,%ry,%rw,%t,%col)
+    x^fill_rect(%fb,%fbw,%fbh,%rx,%by,%rw,%t,%col)
+    x^fill_rect(%fb,%fbw,%fbh,%rx,%ry,%t,%rh,%col)
+    x^fill_rect(%fb,%fbw,%fbh,%rx2,%ry,%t,%rh,%col)
+    R
