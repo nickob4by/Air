@@ -4168,7 +4168,7 @@ fn ^f25 vpppppppppp
     T%r326?@b156():@b154_ext()
   blk @b154_ext
     let %y70_l = ki69
-    let %y81_h = ki82
+    let %y81_h = ki91
     let %y_gt69 = G%r125,%y70_l
     T%y_gt69?@b154_ext2():@b157()
   blk @b154_ext2
@@ -4311,7 +4311,11 @@ fn ^f25 vpppppppppp
   blk @b194_y80
     let %y80_c = ki80
     let %y_is80 = E%r125,%y80_c
-    T%y_is80?@b164():@b169()
+    T%y_is80?@b164():@b194_y87()
+  blk @b194_y87
+    let %y87_c = ki87
+    let %y_is87 = E%r125,%y87_c
+    T%y_is87?@b166():@b169()
   blk @b195
     let %r371 = L%r125,%r98
     T%r371?@b197():@b21()
@@ -4539,13 +4543,13 @@ fn ^f26 vppppp
     let %r81 = E%r57,%r80
     T%r81?@b14():@b33_y80()
   blk @b33_y80
-    let %p_y80 = ki80
-    let %p_y81 = ki81
-    let %p_is80 = E%r57,%p_y80
-    T%p_is80?@b14():@b33_y81()
+    let %p_y79 = ki79
+    let %p_y91 = ki91
+    let %p_g79 = G%r57,%p_y79
+    T%p_g79?@b33_y81():@b34()
   blk @b33_y81
-    let %p_is81 = E%r57,%p_y81
-    T%p_is81?@b14():@b34()
+    let %p_l91 = L%r57,%p_y91
+    T%p_l91?@b14():@b34()
   blk @b34
     J@b13()
   blk @b35
@@ -4661,6 +4665,9 @@ fn ^f27 vpp
     let %s_libm = ks"declare double @floor(double) nounwind memory(none)\ndeclare double @ceil(double) nounwind memory(none)\ndeclare double @round(double) nounwind memory(none)\ndeclare double @sin(double) nounwind memory(none)\ndeclare double @cos(double) nounwind memory(none)\ndeclare double @atan2(double, double) nounwind memory(none)\ndeclare double @pow(double, double) nounwind memory(none)\ndeclare double @exp(double) nounwind memory(none)\ndeclare double @log(double) nounwind memory(none)\ndeclare double @fabs(double) nounwind memory(none)\n"
     let %l_libm = ki524
     x^f6(%r0,%r1,%s_libm,%r2,%l_libm)
+    let %s_wl = ks"declare i64 @strlen(ptr) nounwind readonly\ndeclare i64 @sendmsg(i32, ptr, i32) nounwind\ndeclare i64 @recvmsg(i32, ptr, i32) nounwind\ndeclare i32 @memfd_create(ptr, i32) nounwind\ndeclare i32 @ftruncate(i32, i64) nounwind\ndeclare ptr @mmap(ptr, i64, i32, i32, i32, i64) nounwind\ndeclare i32 @munmap(ptr, i64) nounwind\ndeclare i32 @poll(ptr, i64, i32) nounwind\ndefine internal i64 @__air_unix_connect(ptr %path) nounwind {\nentry:\n  %pn = icmp eq ptr %path, null\n  br i1 %pn, label %err, label %mk\nmk:\n  %fd = call i32 @socket(i32 1, i32 1, i32 0)\n  %bad = icmp slt i32 %fd, 0\n  br i1 %bad, label %err, label %fill\nfill:\n  %sa = alloca [110 x i8], align 2\n  call void @llvm.memset.p0.i64(ptr %sa, i8 0, i64 110, i1 false)\n  store i16 1, ptr %sa, align 2\n  %sp = getelementptr inbounds i8, ptr %sa, i64 2\n  %ln = call i64 @strlen(ptr %path)\n  %okl = icmp ult i64 %ln, 108\n  %cl = select i1 %okl, i64 %ln, i64 107\n  call void @llvm.memcpy.p0.p0.i64(ptr %sp, ptr %path, i64 %cl, i1 false)\n  %rc = call i32 @connect(i32 %fd, ptr %sa, i32 110)\n  %ok = icmp eq i32 %rc, 0\n  br i1 %ok, label %done, label %err_cl\ndone:\n  %r = sext i32 %fd to i64\n  ret i64 %r\nerr_cl:\n  call i32 @close(i32 %fd)\n  br label %err\nerr:\n  ret i64 -1\n}\ndefine internal i64 @__air_unix_sendmsg(i64 %fd, ptr %buf, i64 %len, i64 %pass_fd) nounwind {\nentry:\n  %iov = alloca [16 x i8], align 8\n  store ptr %buf, ptr %iov, align 8\n  %il = getelementptr inbounds i8, ptr %iov, i64 8\n  store i64 %len, ptr %il, align 8\n  %msg = alloca [56 x i8], align 8\n  call void @llvm.memset.p0.i64(ptr %msg, i8 0, i64 56, i1 false)\n  %mip = getelementptr inbounds i8, ptr %msg, i64 16\n  store ptr %iov, ptr %mip, align 8\n  %mil = getelementptr inbounds i8, ptr %msg, i64 24\n  store i64 1, ptr %mil, align 8\n  %cmsg = alloca [24 x i8], align 8\n  %has = icmp sge i64 %pass_fd, 0\n  br i1 %has, label %with_fd, label %send\nwith_fd:\n  call void @llvm.memset.p0.i64(ptr %cmsg, i8 0, i64 24, i1 false)\n  store i64 20, ptr %cmsg, align 8\n  %clv = getelementptr inbounds i8, ptr %cmsg, i64 8\n  store i32 1, ptr %clv, align 4\n  %cty = getelementptr inbounds i8, ptr %cmsg, i64 12\n  store i32 1, ptr %cty, align 4\n  %cfd = getelementptr inbounds i8, ptr %cmsg, i64 16\n  %pf32 = trunc i64 %pass_fd to i32\n  store i32 %pf32, ptr %cfd, align 4\n  %mcp = getelementptr inbounds i8, ptr %msg, i64 32\n  store ptr %cmsg, ptr %mcp, align 8\n  %mcl = getelementptr inbounds i8, ptr %msg, i64 40\n  store i64 24, ptr %mcl, align 8\n  br label %send\nsend:\n  %f32 = trunc i64 %fd to i32\n  %r = call i64 @sendmsg(i32 %f32, ptr %msg, i32 0)\n  ret i64 %r\n}\ndefine internal i64 @__air_unix_recvmsg(i64 %fd, ptr %buf, i64 %len, ptr %out_fd) nounwind {\nentry:\n  %ofn = icmp ne ptr %out_fd, null\n  br i1 %ofn, label %init_fd, label %go\ninit_fd:\n  store i32 -1, ptr %out_fd, align 4\n  br label %go\ngo:\n  %iov = alloca [16 x i8], align 8\n  store ptr %buf, ptr %iov, align 8\n  %il = getelementptr inbounds i8, ptr %iov, i64 8\n  store i64 %len, ptr %il, align 8\n  %cmsg = alloca [24 x i8], align 8\n  call void @llvm.memset.p0.i64(ptr %cmsg, i8 0, i64 24, i1 false)\n  %msg = alloca [56 x i8], align 8\n  call void @llvm.memset.p0.i64(ptr %msg, i8 0, i64 56, i1 false)\n  %mip = getelementptr inbounds i8, ptr %msg, i64 16\n  store ptr %iov, ptr %mip, align 8\n  %mil = getelementptr inbounds i8, ptr %msg, i64 24\n  store i64 1, ptr %mil, align 8\n  %mcp = getelementptr inbounds i8, ptr %msg, i64 32\n  store ptr %cmsg, ptr %mcp, align 8\n  %mcl = getelementptr inbounds i8, ptr %msg, i64 40\n  store i64 24, ptr %mcl, align 8\n  %f32 = trunc i64 %fd to i32\n  %r = call i64 @recvmsg(i32 %f32, ptr %msg, i32 0)\n  %got_ok = icmp sge i64 %r, 0\n  %chk = and i1 %got_ok, %ofn\n  br i1 %chk, label %chk_cm, label %done\nchk_cm:\n  %rcl = load i64, ptr %mcl, align 8\n  %has_cm = icmp uge i64 %rcl, 20\n  br i1 %has_cm, label %chk_ty, label %done\nchk_ty:\n  %clv = getelementptr inbounds i8, ptr %cmsg, i64 8\n  %lv = load i32, ptr %clv, align 4\n  %cty = getelementptr inbounds i8, ptr %cmsg, i64 12\n  %ty = load i32, ptr %cty, align 4\n  %ok1 = icmp eq i32 %lv, 1\n  %ok2 = icmp eq i32 %ty, 1\n  %okc = and i1 %ok1, %ok2\n  br i1 %okc, label %save_fd, label %done\nsave_fd:\n  %cfd = getelementptr inbounds i8, ptr %cmsg, i64 16\n  %rfd = load i32, ptr %cfd, align 4\n  store i32 %rfd, ptr %out_fd, align 4\n  br label %done\ndone:\n  ret i64 %r\n}\ndefine internal i64 @__air_memfd_create(ptr %name) nounwind {\nentry:\n  %r = call i32 @memfd_create(ptr %name, i32 1)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\ndefine internal i64 @__air_ftruncate(i64 %fd, i64 %sz) nounwind {\nentry:\n  %f32 = trunc i64 %fd to i32\n  %r = call i32 @ftruncate(i32 %f32, i64 %sz)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\ndefine internal ptr @__air_mmap_fd(i64 %fd, i64 %sz, i64 %prot) nounwind {\nentry:\n  %badf = icmp slt i64 %fd, 0\n  %bads = icmp sle i64 %sz, 0\n  %bad = or i1 %badf, %bads\n  br i1 %bad, label %err, label %go\ngo:\n  %f32 = trunc i64 %fd to i32\n  %p32 = trunc i64 %prot to i32\n  %p = call ptr @mmap(ptr null, i64 %sz, i32 %p32, i32 1, i32 %f32, i64 0)\n  %mf = inttoptr i64 -1 to ptr\n  %is_mf = icmp eq ptr %p, %mf\n  %res = select i1 %is_mf, ptr null, ptr %p\n  ret ptr %res\nerr:\n  ret ptr null\n}\ndefine internal i64 @__air_munmap(ptr %p, i64 %sz) nounwind {\nentry:\n  %r = call i32 @munmap(ptr %p, i64 %sz)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\ndefine internal i64 @__air_poll_fds(ptr %fds, i64 %n, i64 %ms) nounwind {\nentry:\n  %ms32 = trunc i64 %ms to i32\n  %r = call i32 @poll(ptr %fds, i64 %n, i32 %ms32)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\ndefine internal i64 @__air_fd_close(i64 %fd) nounwind {\nentry:\n  %f32 = trunc i64 %fd to i32\n  %r = call i32 @close(i32 %f32)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\n"
+    let %l_wl = ki5702
+    x^f6(%r0,%r1,%s_wl,%r2,%l_wl)
     let %r36 = ks"declare ptr @fopen(ptr, ptr) nounwind\n"
     let %r37 = ki38
     x^f6(%r0,%r1,%r36,%r2,%r37)
@@ -8552,7 +8559,176 @@ fn ^f29 vpppppppppppppppp
   blk @b644
     let %yk_81 = ki81
     let %yk_e81 = E%r344,%yk_81
-    T%yk_e81?@b644_81():@b606()
+    T%yk_e81?@b644_81():@b645()
+  blk @b645
+    let %yk_82 = ki82
+    let %yk_e82 = E%r344,%yk_82
+    T%yk_e82?@b645_82():@b646()
+  blk @b645_82
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_82 = ks" = call i64 @__air_unix_connect(ptr "
+    let %yl_82 = ki36
+    x^f6(%r15,%r1,%ys_82,%r16,%yl_82)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b646
+    let %yk_83 = ki83
+    let %yk_e83 = E%r344,%yk_83
+    T%yk_e83?@b646_83():@b647()
+  blk @b646_83
+    let %y83_o = !a%r350,%r29
+    let %y83_a3 = li%r7,%y83_o
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_83 = ks" = call i64 @__air_unix_sendmsg(i64 "
+    let %yl_83 = ki36
+    x^f6(%r15,%r1,%ys_83,%r16,%yl_83)
+    x^f12(%r15,%r1,%r789)
+    let %yd_83a = ks", ptr "
+    let %yld_83a = ki6
+    x^f6(%r15,%r1,%yd_83a,%r16,%yld_83a)
+    x^f12(%r15,%r1,%r791)
+    let %yd_83b = ks", i64 "
+    let %yld_83b = ki6
+    x^f6(%r15,%r1,%yd_83b,%r16,%yld_83b)
+    x^f12(%r15,%r1,%r793)
+    let %yd_83c = ks", i64 "
+    let %yld_83c = ki6
+    x^f6(%r15,%r1,%yd_83c,%r16,%yld_83c)
+    x^f12(%r15,%r1,%y83_a3)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b647
+    let %yk_84 = ki84
+    let %yk_e84 = E%r344,%yk_84
+    T%yk_e84?@b647_84():@b648()
+  blk @b647_84
+    let %y84_o = !a%r350,%r29
+    let %y84_a3 = li%r7,%y84_o
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_84 = ks" = call i64 @__air_unix_recvmsg(i64 "
+    let %yl_84 = ki36
+    x^f6(%r15,%r1,%ys_84,%r16,%yl_84)
+    x^f12(%r15,%r1,%r789)
+    let %yd_84a = ks", ptr "
+    let %yld_84a = ki6
+    x^f6(%r15,%r1,%yd_84a,%r16,%yld_84a)
+    x^f12(%r15,%r1,%r791)
+    let %yd_84b = ks", i64 "
+    let %yld_84b = ki6
+    x^f6(%r15,%r1,%yd_84b,%r16,%yld_84b)
+    x^f12(%r15,%r1,%r793)
+    let %yd_84c = ks", ptr "
+    let %yld_84c = ki6
+    x^f6(%r15,%r1,%yd_84c,%r16,%yld_84c)
+    x^f12(%r15,%r1,%y84_a3)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b648
+    let %yk_85 = ki85
+    let %yk_e85 = E%r344,%yk_85
+    T%yk_e85?@b648_85():@b649()
+  blk @b648_85
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_85 = ks" = call i64 @__air_memfd_create(ptr "
+    let %yl_85 = ki36
+    x^f6(%r15,%r1,%ys_85,%r16,%yl_85)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b649
+    let %yk_86 = ki86
+    let %yk_e86 = E%r344,%yk_86
+    T%yk_e86?@b649_86():@b650()
+  blk @b649_86
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_86 = ks" = call i64 @__air_ftruncate(i64 "
+    let %yl_86 = ki33
+    x^f6(%r15,%r1,%ys_86,%r16,%yl_86)
+    x^f12(%r15,%r1,%r789)
+    let %yd_86a = ks", i64 "
+    let %yld_86a = ki6
+    x^f6(%r15,%r1,%yd_86a,%r16,%yld_86a)
+    x^f12(%r15,%r1,%r791)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b650
+    let %yk_87 = ki87
+    let %yk_e87 = E%r344,%yk_87
+    T%yk_e87?@b650_87():@b651()
+  blk @b650_87
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_87 = ks" = call ptr @__air_mmap_fd(i64 "
+    let %yl_87 = ki31
+    x^f6(%r15,%r1,%ys_87,%r16,%yl_87)
+    x^f12(%r15,%r1,%r789)
+    let %yd_87a = ks", i64 "
+    let %yld_87a = ki6
+    x^f6(%r15,%r1,%yd_87a,%r16,%yld_87a)
+    x^f12(%r15,%r1,%r791)
+    let %yd_87b = ks", i64 "
+    let %yld_87b = ki6
+    x^f6(%r15,%r1,%yd_87b,%r16,%yld_87b)
+    x^f12(%r15,%r1,%r793)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b651
+    let %yk_88 = ki88
+    let %yk_e88 = E%r344,%yk_88
+    T%yk_e88?@b651_88():@b652()
+  blk @b651_88
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_88 = ks" = call i64 @__air_munmap(ptr "
+    let %yl_88 = ki30
+    x^f6(%r15,%r1,%ys_88,%r16,%yl_88)
+    x^f12(%r15,%r1,%r789)
+    let %yd_88a = ks", i64 "
+    let %yld_88a = ki6
+    x^f6(%r15,%r1,%yd_88a,%r16,%yld_88a)
+    x^f12(%r15,%r1,%r791)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b652
+    let %yk_89 = ki89
+    let %yk_e89 = E%r344,%yk_89
+    T%yk_e89?@b652_89():@b653()
+  blk @b652_89
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_89 = ks" = call i64 @__air_poll_fds(ptr "
+    let %yl_89 = ki32
+    x^f6(%r15,%r1,%ys_89,%r16,%yl_89)
+    x^f12(%r15,%r1,%r789)
+    let %yd_89a = ks", i64 "
+    let %yld_89a = ki6
+    x^f6(%r15,%r1,%yd_89a,%r16,%yld_89a)
+    x^f12(%r15,%r1,%r791)
+    let %yd_89b = ks", i64 "
+    let %yld_89b = ki6
+    x^f6(%r15,%r1,%yd_89b,%r16,%yld_89b)
+    x^f12(%r15,%r1,%r793)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
+  blk @b653
+    let %yk_90 = ki90
+    let %yk_e90 = E%r344,%yk_90
+    T%yk_e90?@b653_90():@b606()
+  blk @b653_90
+    x^f6(%r15,%r1,%r50,%r16,%r34)
+    x^f12(%r15,%r1,%r342)
+    let %ys_90 = ks" = call i64 @__air_fd_close(i64 "
+    let %yl_90 = ki32
+    x^f6(%r15,%r1,%ys_90,%r16,%yl_90)
+    x^f12(%r15,%r1,%r789)
+    x^f6(%r15,%r1,%r64,%r16,%r34)
+    J@b67()
   blk @b644_81
     let %s16_t = li%r1,%r39
     let %s16_t1 = !a%s16_t,%r31
