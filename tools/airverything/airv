@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+if [[ -f "$here/extensions.mjs" ]]; then
+  core="$here/../../airv"
+else
+  core="$here/airv-core"
+  here="$here/../../tools/airverything"
+fi
+case "${1:-}" in
+  site|lift) exec node "$here/extensions.mjs" "$@" ;;
+  --help|-h|'')
+    echo 'airv lift <file.wasm|file.bc|ELF> --function NAME [--params N] -o output.air'
+    echo 'airv site <static-directory|page.html> -o <project-directory|page.airweb>'
+    if [[ -x "$core" ]]; then "$core" || true; fi ;;
+  *) exec "$core" "$@" ;;
+esac

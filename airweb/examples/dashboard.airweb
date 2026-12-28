@@ -1,0 +1,8 @@
+title Dashboard
+@n=0
+btn Update -> n++
+grid cols:12 md:6 sm:3 gap8
+  repeat 96
+    card p8 bg#e7eeff
+      small Unit $i
+      out {n}

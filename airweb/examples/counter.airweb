@@ -1,0 +1,5 @@
+@count=0
+main flex gap16
+  h1 Counter
+  out {count}
+  btn Add -> count++

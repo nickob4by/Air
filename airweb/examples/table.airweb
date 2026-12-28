@@ -1,0 +1,7 @@
+title Inventory
+table
+  tbody
+    repeat 10000
+      tr
+        td Item $i
+        td In stock

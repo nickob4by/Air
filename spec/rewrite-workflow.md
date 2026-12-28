@@ -3,9 +3,9 @@
 Use this workflow whenever rewriting programs or hot paths to Air on Linux. **Never write an intermediate Python script to generate `.air`** unless the source itself is Python being differentially verified or you are patching a single existing `.air` binary literal.
 
 ## Installed Tools (on `PATH` via `~/.local/bin`)
-- `air` — self-hosted Linux x86-64 ELF compiler ([compiler/air.air](file:///home/nickopgs/Projects/Air/compiler/air.air))
-- `air_wasm` — zero-Clang `.air` → `.wasm` + `.mjs`/`.d.ts` compiler ([air_wasm.air](file:///home/nickopgs/Projects/Air/air_wasm.air))
-- `airv` — native `.air` rewriter, scanner, verifier, and benchmarker ([airverything/airverything.air](file:///home/nickopgs/Projects/Air/airverything/airverything.air))
+- `air` — self-hosted Linux x86-64 ELF compiler ([compiler/air.air](../compiler/air.air))
+- `air_wasm` — zero-Clang `.air` → `.wasm` + `.mjs`/`.d.ts` compiler ([air_wasm.air](../tools/air_wasm.air))
+- `airv` — native `.air` rewriter, scanner, verifier, and benchmarker ([airverything/airverything.air](../tools/airverything/airverything.air))
 
 ## Fast Path (Always Follow This Order)
 
@@ -21,8 +21,8 @@ Use this workflow whenever rewriting programs or hot paths to Air on Linux. **Ne
    airv rewrite <src> --wasm -o <out.wasm>
    ```
 3. **For `AI-ASSIST` files** (parsers, I/O, structs, hash maps, regex, TCP):
-   - Emit `.air` **directly** in one pass using [spec/agent.md](file:///home/nickopgs/Projects/Air/spec/agent.md) — no Python AST/emitter wrapper.
-   - Reuse existing modules in [lib/](file:///home/nickopgs/Projects/Air/lib) (`buf.air`, `map.air`, `crc32.air`, `xxh64.air`, `json_scan.air`) via multi-file merge:
+   - Emit `.air` **directly** in one pass using [spec/agent.md](../spec/agent.md) — no Python AST/emitter wrapper.
+   - Reuse existing modules in [lib/](../lib) (`buf.air`, `map.air`, `crc32.air`, `xxh64.air`, `json_scan.air`) via multi-file merge:
      ```bash
      air build main.air lib/map.air -o <out>
      ```

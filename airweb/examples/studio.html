@@ -1,0 +1,127 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orbit Lab</title><style>body{margin:0;background:#090b17;color:#f3f6ff;font:16px system-ui}
+main{margin:auto}
+h1,h2{letter-spacing:-.05em;margin:.35em 0}
+button{font:inherit;cursor:pointer;border:0;margin:8px}
+.aw0{max-width:1100px;padding:24px}
+.aw1{color:#bcff79;font-weight:700}
+.aw2{font-size:72px}
+@media(max-width:900px){.aw2{font-size:54px}}
+@media(max-width:600px){.aw2{font-size:38px}}
+.aw2{animation:awIn 600ms both;--awY:20px}
+.aw3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:900px){.aw3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.aw3{grid-template-columns:repeat(1,minmax(0,1fr))}}
+.aw3>*{animation:awIn 500ms both;animation-delay:calc(var(--awIndex,0) * 80ms)}
+.aw3>*{--awIndex:calc(sibling-index() - 1)}
+.aw4{background:#1c253b;padding:24px;border-radius:16px}
+.aw4{transition:scale 180ms}
+.aw4:hover{scale:1.03}
+.aw5{font-size:36px}
+.aw6{padding:16px;border-radius:12px;background:#bcff79;font-weight:700}
+.aw7{padding:16px;border-radius:12px;background:#e3e9ff}
+@keyframes awIn{from{opacity:0;translate:0 var(--awY,12px)}}@keyframes awScroll{from{translate:0 var(--awShift)}to{translate:0 calc(-1 * var(--awShift))}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scale:none!important;scroll-behavior:auto!important}}
+canvas{display:block;width:100%;height:clamp(240px,55vh,720px);touch-action:pan-y}
+</style><body><main class=aw0><header class=aw1>ORBIT / FIELD NOTES</header><h1 class=aw2>Objects in motion</h1><div class=aw3><section class=aw4><small>Geometry</small><h2 class=aw5>24 cubes</h2></section><section class=aw4><small>Orbit</small><h2 class=aw5>8 seconds</h2></section><section class=aw4><small>Samples</small><h2 class=aw5><span data-bind>0</span></h2></section></div><canvas class=awScene0>lattice</canvas><button class="awTap220 aw6">Record sample</button><button class=aw7>Reset</button></main><script>for(const ms of [220])for(const el of document.querySelectorAll("button.awTap"+ms))el.addEventListener("click",()=>{if(!matchMedia("(prefers-reduced-motion:reduce)").matches)el.animate({scale:[1,.94,1]},ms)})</script><script>{let s0=0n,q=x=>document.querySelectorAll(x),b=q("button");let [d0]=q("[data-bind]");b[0].onclick=()=>d0.textContent=s0=BigInt.asIntN(64,s0+1n);b[1].onclick=()=>d0.textContent=s0=0n;}</script><script>{function mesh(shape){
+  const data=[]
+  if(shape==='cube'){
+    for(let axis=0;axis<3;axis++)for(const side of [-1,1]){
+      for(const [x,y] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]){
+        const p=[0,0,0],n=[0,0,0]
+        p[axis]=n[axis]=side
+        p[(axis+1)%3]=x
+        p[(axis+2)%3]=y
+        data.push(...p,...n)
+      }
+    }
+  }else{
+    for(let i=0;i<32;i++)for(let j=0;j<16;j++){
+      for(const [u,v] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]){
+        const a=(i+u)*Math.PI/16,b=(j+v)*Math.PI/16
+        const p=[Math.cos(a)*Math.sin(b),Math.cos(b),Math.sin(a)*Math.sin(b)]
+        data.push(...p,...p)
+      }
+    }
+  }
+  return new Float32Array(data)
+}function webgl(canvas,o){
+  const gl=canvas.getContext('webgl2',{antialias:true})
+  if(!gl)throw Error('WebGL2 unavailable')
+  const program=gl.createProgram()
+  const shader=(type,source)=>{
+    const s=gl.createShader(type)
+    gl.shaderSource(s,'#version 300 es\nprecision highp float;\n'+source)
+    gl.compileShader(s)
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s))
+    gl.attachShader(program,s)
+  }
+  const particle=o.shape==='particles'
+  shader(gl.VERTEX_SHADER,`uniform float time,aspect,fall;
+  out float light;
+  layout(location=0) in vec3 pos;
+  layout(location=1) in vec3 normal;
+  void main(){`+(particle?`
+    float i=float(gl_VertexID);
+    float x=fract(sin(i*13.27)*4321.3),y=fract(sin(i*0.73)*1379.7);
+    gl_Position=vec4(fract(x+time*.04)*2.-1.,fract(y-fall+sin(time+x*6.)*.04)*2.-1.,0.,1.);
+    gl_PointSize=1.+2.*x;light=.35+.65*y;`:`
+    float a=time*6.2831853/float(${o.period})+float(gl_InstanceID);
+    float c=cos(a),s=sin(a);
+    mat3 rot=mat3(c,0.,s,0.,1.,0.,-s,0.,c)*mat3(1.,0.,0.,0.,.92,.392,0.,-.392,.92);
+    vec3 p=rot*pos;
+    float grid=ceil(sqrt(float(${o.count})));
+    float i=float(gl_InstanceID);
+    vec2 cell=(vec2(mod(i,grid),floor(i/grid))+.5)*2.-grid;
+    float z=float(${o.camera[2]})-p.z;
+    vec2 screen=cell+(p.xy*float(${o.size})-vec2(${o.camera.slice(0,2)}))*2.5/z;
+    gl_Position=vec4(screen*vec2(min(1.,1./aspect),min(1.,aspect))/grid,-p.z*.4,1.);
+    light=clamp(float(${o.ambient})+.8*max(dot(rot*normal,normalize(vec3(${o.sun}))),0.),0.,1.);`)+ ' }')
+  shader(gl.FRAGMENT_SHADER,'in float light;out vec4 color;void main(){color=vec4(vec3('+o.color+')*light,1.);}')
+  gl.linkProgram(program)
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
+  gl.useProgram(program)
+  let vertices=0
+  if(!particle){
+    const data=mesh(o.shape)
+    vertices=data.length/6
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer())
+    gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW)
+    for(let i=0;i<2;i++){
+      gl.enableVertexAttribArray(i)
+      gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,i*12)
+    }
+    gl.enable(gl.DEPTH_TEST)
+  }
+  const loc=name=>gl.getUniformLocation(program,name)
+  const time=loc('time'),aspect=loc('aspect'),fall=loc('fall')
+  gl.clearColor(.035,.045,.09,1)
+  canvas.dataset.backend='webgl2'
+  return (t,y)=>{
+    gl.viewport(0,0,canvas.width,canvas.height)
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
+    gl.uniform1f(time,t)
+    gl.uniform1f(aspect,canvas.width/canvas.height)
+    gl.uniform1f(fall,y)
+    if(particle)gl.drawArrays(gl.POINTS,0,o.count)
+    else gl.drawArraysInstanced(gl.TRIANGLES,0,vertices,o.count)
+    if(gl.getError()!==gl.NO_ERROR) throw Error('WebGL draw failed')
+  }
+}async function start(canvas,o,drop){
+  try{
+    const reduced=matchMedia('(prefers-reduced-motion:reduce)')
+    const draw=(o.backend==='webgpu'&&await gpu(canvas,o).catch(()=>null))||webgl(canvas,o)
+    let frame,angle=0
+    function render(ms){
+      const w=Math.max(1,canvas.clientWidth),h=Math.max(1,canvas.clientHeight)
+      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+      const t=reduced.matches?0:ms/1000
+      draw(t+angle,drop?drop(t,o.gravity)%1:0)
+      if(!reduced.matches)frame=requestAnimationFrame(render)
+    }
+    function restart(){cancelAnimationFrame(frame);render(performance.now())}
+    new ResizeObserver(restart).observe(canvas)
+    reduced.addEventListener('change',restart)
+    canvas.onpointermove=e=>{if(e.buttons){angle+=e.movementX*.01;restart()}}
+    restart()
+  }catch(e){canvas.dataset.backend='error';canvas.replaceWith(document.createTextNode(e.message));console.error(e)}
+};const drop=null;[{"camera":[0,0,5],"sun":[1,2,3],"ambient":0.25,"color":[0.7333333333333333,1,0.47843137254901963],"period":8,"size":1.1,"gravity":0,"backend":"webgl2","count":24,"shape":"cube"}].forEach((o,i)=>start(document.querySelector(".awScene"+i),o,drop))}</script></body></html>

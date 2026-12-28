@@ -1,0 +1,10 @@
+title Portfolio
+component Project name
+  card bg#e3edff r16 p16
+    h2 $name
+    p Design study
+main
+  h1 Portfolio
+  grid cols:4 md:2 sm:1 gap16
+    repeat 12
+      Project "Work $i"

@@ -1,0 +1,209 @@
+# Native static source subset. Input up to 1 MiB, 128 nesting levels.
+# Read validated tags into a stack and stream HTML to a private output buffer.
+fn ^main i
+  blk @entry
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %null = kp0
+    let %argc = Y6()
+    let %ok = E%argc, %two
+    T%ok ? @open() : @bad()
+  blk @open
+    let %path = Y7(%one)
+    let %rb = ks"rb"
+    let %fp = Y1(%path, %rb)
+    let %no = E%fp, %null
+    T-%no ? @bad() : @read()
+  blk @read
+    let %cap = ki1048577
+    let %size = ki12582912
+    let %stk = ki2048
+    let %src = Y11(%cap)
+    let %dst = Y0(%size)
+    let %tags = Y11(%stk)
+    let %lens = Y11(%stk)
+    let %n = Y2(%src, %cap, %fp)
+    let %closed = Y4(%fp)
+    let %full = E%n, %cap
+    T-%full ? @bad() : @init()
+  blk @init
+    let %head = ks"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Air Web</title><style></style><body>"
+    let %off = c^append(%dst, %z, %head)
+    let %nl = ki10
+    let %space = ki32
+    let %lt = ki60
+    let %gt = ki62
+    let %amp = ki38
+    let %brace = ki123
+    let %max = ki128
+    let %end = ks"</body></html>"
+    J@line(%z, %off, %z)
+  blk @line %i:i %o:i %depth:i
+    let %done = E%i, %n
+    T-%done ? @finish() : @indent(%i)
+  blk @indent %a:i
+    let %ch = g%src, %a
+    let %sp = E%ch, %space
+    let %next = !a%a, %one
+    T%sp ? @indent(%next) : @level()
+  blk @level
+    let %width = !s%a, %i
+    let %odd = A%width, %one
+    let %invalid = N%odd, %z
+    T-%invalid ? @bad() : @bounds()
+  blk @bounds
+    let %level = H%width, %one
+    let %deep = G%level, %depth
+    T-%deep ? @bad() : @limit()
+  blk @limit
+    let %fits = L%level, %max
+    T+%fits ? @tag(%a) : @bad()
+  blk @tag %b:i
+    let %c = g%src, %b
+    let %sep = L%c, %amp
+    let %nb = !a%b, %one
+    T%sep ? @validate() : @tag(%nb)
+  blk @validate
+    let %len = !s%b, %a
+    let %tag = z%src, %a
+    let %valid = c^allowed(%tag, %len)
+    T+%valid ? @emit() : @bad()
+  blk @emit
+    let %pos = c^close(%dst, %o, %tags, %lens, %depth, %level)
+    w%tags, %level, %tag
+    w%lens, %level, %len
+    let %d = !a%level, %one
+    p%dst, %pos, %lt
+    let %start = !a%pos, %one
+    let %ptr = z%dst, %start
+    let %copy = Y13(%ptr, %tag, %len)
+    let %right = !a%start, %len
+    p%dst, %right, %gt
+    let %text = !a%right, %one
+    let %has = E%c, %space
+    let %begin = Q%has, %nb, %b
+    J@body(%begin, %text)
+  blk @body %j:i %write:i
+    let %last = E%j, %n
+    T-%last ? @line(%j, %write, %d) : @char()
+  blk @char
+    let %v = g%src, %j
+    let %inc = !a%j, %one
+    let %br = E%v, %nl
+    T%br ? @line(%inc, %write, %d) : @control()
+  blk @control
+    let %ctrl = L%v, %space
+    T-%ctrl ? @bad() : @binding()
+  blk @binding
+    let %bind = E%v, %brace
+    T-%bind ? @bad() : @less()
+  blk @less
+    let %left = E%v, %lt
+    T-%left ? @escapeL() : @greater()
+  blk @escapeL
+    let %el = ks"&lt;"
+    let %pl = c^append(%dst, %write, %el)
+    J@body(%inc, %pl)
+  blk @greater
+    let %more = E%v, %gt
+    T-%more ? @escapeG() : @and()
+  blk @escapeG
+    let %eg = ks"&gt;"
+    let %pg = c^append(%dst, %write, %eg)
+    J@body(%inc, %pg)
+  blk @and
+    let %and = E%v, %amp
+    T-%and ? @escapeA() : @plain()
+  blk @escapeA
+    let %ea = ks"&amp;"
+    let %pa = c^append(%dst, %write, %ea)
+    J@body(%inc, %pa)
+  blk @plain
+    p%dst, %write, %v
+    let %nw = !a%write, %one
+    J@body(%inc, %nw)
+  blk @finish
+    let %empty = E%o, %off
+    T-%empty ? @bad() : @flush()
+  blk @flush
+    let %tail = c^close(%dst, %o, %tags, %lens, %depth, %z)
+    let %total = c^append(%dst, %tail, %end)
+    let %written = Y9(%dst, %total)
+    R%z
+  blk @bad
+    let %msg = ks"unsupported static input\n"
+    let %ml = ki25
+    let %err = Y10(%msg, %ml)
+    R%one
+
+fn ^append ipip
+  blk @entry %dst:p %off:i %str:p
+    let %z = ki0
+    let %one = ki1
+    J@loop(%z, %off)
+  blk @loop %i:i %o:i
+    let %v = g%str, %i
+    let %end = E%v, %z
+    T-%end ? @done() : @write()
+  blk @write
+    p%dst, %o, %v
+    let %ii = !a%i, %one
+    let %oo = !a%o, %one
+    J@loop(%ii, %oo)
+  blk @done
+    R%o
+
+fn ^close ipippii
+  blk @entry %dst:p %off:i %tags:p %lens:p %depth:i %target:i
+    let %one = ki1
+    let %gt = ki62
+    let %prefix = ks"</"
+    J@loop(%depth, %off)
+  blk @loop %d:i %o:i
+    let %finished = E%d, %target
+    T%finished ? @done() : @pop()
+  blk @pop
+    let %prev = !s%d, %one
+    let %p = lp%tags, %prev
+    let %l = li%lens, %prev
+    let %at = c^append(%dst, %o, %prefix)
+    let %ptr = z%dst, %at
+    let %copied = Y13(%ptr, %p, %l)
+    let %last = !a%at, %l
+    p%dst, %last, %gt
+    let %next = !a%last, %one
+    J@loop(%prev, %next)
+  blk @done
+    R%o
+
+fn ^allowed qpi
+  blk @entry %tag:p %len:i
+    let %names = ks"main section header footer h1 h2 h3 h4 h5 h6 p div span strong small article ul li nav "
+    let %space = ki32
+    let %zero = ki0
+    let %one = ki1
+    let %yes = kq1
+    let %no = kq0
+    J@loop(%zero, %zero)
+  blk @loop %a:i %b:i
+    let %c = g%names, %b
+    let %end = E%c, %zero
+    T-%end ? @bad() : @split()
+  blk @split
+    let %delim = E%c, %space
+    let %nb = !a%b, %one
+    T%delim ? @length() : @loop(%a, %nb)
+  blk @length
+    let %l = !s%b, %a
+    let %same = E%l, %len
+    T%same ? @match() : @loop(%nb, %nb)
+  blk @match
+    let %word = z%names, %a
+    let %cmp = Y15(%word, %tag, %len)
+    let %equal = E%cmp, %zero
+    T%equal ? @good() : @loop(%nb, %nb)
+  blk @good
+    R%yes
+  blk @bad
+    R%no

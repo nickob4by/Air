@@ -1,1 +1,4 @@
 * text=auto eol=lf
+
+# Air ks literals store exact byte lengths, including embedded CRLF.
+*.air -text whitespace=cr-at-eol

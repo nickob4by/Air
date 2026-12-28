@@ -1,0 +1,8 @@
+title Updates
+form grid gap16 maxw360
+  h1 Join the list
+  label Email
+    input email contact required
+  btn Subscribe
+style
+input{display:block;padding:8px;max-width:90%}

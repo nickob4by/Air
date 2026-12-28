@@ -1,0 +1,7 @@
+main
+  header Field journal
+  h1 Night sky
+  section
+    h2 Notes & observations
+    p The sky cleared at dusk.
+  footer North ridge

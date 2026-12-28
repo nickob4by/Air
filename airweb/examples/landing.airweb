@@ -1,0 +1,9 @@
+title Orbit
+main p24 maxw980
+  header bold ORBIT
+  h1 size:64 sm:36 A clearer view
+  p Your projects in one place.
+  grid cols:3 sm:1 gap16
+    card p16 bg#e7eeff Plan
+    card p16 bg#e7eeff Create
+    card p16 bg#e7eeff Share

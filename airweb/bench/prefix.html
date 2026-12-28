@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Courtside · Scoreboard</title><style>body{margin:0;background:#121616;color:#f7f5e9;font:16px system-ui;display:grid;place-items:center;min-height:100svh}
+main{width:min(92vw,720px)}
+header{font:bold 13px monospace;letter-spacing:.16em;color:#c2ed63}
+h1{font-size:clamp(36px,7vw,64px);letter-spacing:-.055em;margin:.15em 0 .55em}
+.board{display:grid;grid-template-columns:1fr 1fr;gap:2vw}
+section{--ink:#c2ed63;background:#222928;border-radius:22px;padding:clamp(10px,3vw,28px);text-align:center}
+.away{--ink:#a5caff}
+h2{margin:0;font-size:20px}
+output{display:block;color:var(--ink);font:bold clamp(40px,14vw,112px) monospace;padding:.25em 0;overflow:auto}
+button{width:100%;border:0;background:var(--ink);color:#121616;font:bold 16px system-ui;padding:16px 0;border-radius:12px;cursor:pointer}
+.reset{background:transparent;color:#c4ceca;font-size:14px;padding-bottom:8px}
+button:hover{filter:brightness(1.18)}
+button:active{transform:translateY(2px)}
+</style>
+<body><main><header>COURTSIDE / 01</header><h1>Scoreboard</h1><div class="board"><section><h2>Home</h2><output>0</output><button>+1 Home</button><button class="reset">Reset home</button></section><section class="away"><h2>Away</h2><output>0</output><button>+1 Away</button><button class="reset">Reset away</button></section></div></main>

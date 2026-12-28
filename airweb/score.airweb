@@ -1,0 +1,38 @@
+title Courtside · Scoreboard
+state home: i64 = 0
+state away: i64 = 0
+on homePoint: home = home + 1
+on awayPoint: away = away + 1
+on clearHome: home = 0
+on clearAway: away = 0
+
+view
+main
+  header COURTSIDE / 01
+  h1 Scoreboard
+  div.board
+    section
+      h2 Home
+      output {home}
+      button @homePoint +1 Home
+      button.reset @clearHome Reset home
+    section.away
+      h2 Away
+      output {away}
+      button @awayPoint +1 Away
+      button.reset @clearAway Reset away
+
+style
+body | margin 0 | background #121616 | color #f7f5e9 | font 16px system-ui | display grid | place-items center | min-height 100svh
+main | width min(92vw,720px)
+header | font bold 13px monospace | letter-spacing .16em | color #c2ed63
+h1 | font-size clamp(36px,7vw,64px) | letter-spacing -.055em | margin .15em 0 .55em
+.board | display grid | grid-template-columns 1fr 1fr | gap 2vw
+section | --ink #c2ed63 | background #222928 | border-radius 22px | padding clamp(10px,3vw,28px) | text-align center
+.away | --ink #a5caff
+h2 | margin 0 | font-size 20px
+output | display block | color var(--ink) | font bold clamp(40px,14vw,112px) monospace | padding .25em 0 | overflow auto
+button | width 100% | border 0 | background var(--ink) | color #121616 | font bold 16px system-ui | padding 16px 0 | border-radius 12px | cursor pointer
+.reset | background transparent | color #c4ceca | font-size 14px | padding-bottom 8px
+button:hover | filter brightness(1.18)
+button:active | transform translateY(2px)

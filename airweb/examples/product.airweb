@@ -1,0 +1,8 @@
+title Product viewer
+h1 Ocean
+scene product
+  sphere
+  period 5
+  color #19bfea
+  sun 1 2 3
+  size 1.4

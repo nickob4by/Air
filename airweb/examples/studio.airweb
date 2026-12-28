@@ -1,0 +1,30 @@
+title Orbit Lab
+token accent #bcff79
+@count=0
+component Tile name value
+  card bg#1c253b p24 r16
+    hover scale1.03 180ms
+    small $name
+    h2 size:36 $value
+main maxw1100 p24
+  header c$accent bold ORBIT / FIELD NOTES
+  h1 size:72 md:54 sm:38 Objects in motion
+    enter fade up20 600ms
+  grid cols:3 md:2 sm:1 gap16
+    stagger 80ms
+    Tile Geometry "24 cubes"
+    Tile Orbit "8 seconds"
+    Tile Samples {count}
+  scene lattice
+    cube 24
+    color #bbff7a
+    period 8
+    size 1.1
+  btn p16 r12 bg$accent bold Record sample -> count++
+    tap pulse 220ms
+  btn p16 r12 bg#e3e9ff Reset -> count=0
+style
+body{margin:0;background:#090b17;color:#f3f6ff;font:16px system-ui}
+main{margin:auto}
+h1,h2{letter-spacing:-.05em;margin:.35em 0}
+button{font:inherit;cursor:pointer;border:0;margin:8px}

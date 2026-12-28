@@ -1,0 +1,6 @@
+title Mobile
+main maxw440 p16
+  h1 size:40 sm:28 Activity
+  grid cols:2 sm:1 gap8
+    repeat 30
+      card p16 r12 bg#f0efff Event $i

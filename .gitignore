@@ -1,6 +1,9 @@
+# Generated native code and local package caches
+/build/
 **/.blood/
-bench/out/
-examples/fast/
+node_modules/
+__pycache__/
+*.pyc
 *.exe
 *.dll
 *.pdb
@@ -10,18 +13,30 @@ examples/fast/
 *.obj
 *.ll
 *.s
+/bench/out/
+/examples/fast/
+
+# Installed Linux entry points
 /air
 /air_boot
 /air_wasm
 /airv
 /air_asm_bin
-/air_ocr/air_bocr
-/air_ocr/air_ocr_page
-/air_ocr/air_ppocr
-/air_ocr/air_ppocr_f32
-/air_ocr/gemm_bench
-/air_ocr/gemm_f32_bench
-/pdf_renamer/pdf_renamer_air
-/pdf_renamer/pdf_split_air
-/pdf_renamer/xlsx_dump_air
-/pdf_renamer/zip_info_air
+
+# Local tool binaries, generated fixtures and live browsing results
+/tools/psi/psi
+/tools/air-pressure/air-pressure
+/tools/air-browser/air-browser
+/tools/air-browser/air-browser-guard
+/tools/air-browser/fixture-*.html
+/tools/air-browser/live-results.json
+/tools/air-browser/*.bin
+
+# Application builds
+/apps/air_ocr/air_bocr
+/apps/air_ocr/air_ocr_page
+/apps/air_ocr/air_ppocr
+/apps/air_ocr/air_ppocr_f32
+/apps/air_ocr/gemm_bench
+/apps/air_ocr/gemm_f32_bench
+/apps/pdf_renamer/*_air

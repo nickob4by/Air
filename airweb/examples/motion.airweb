@@ -1,0 +1,9 @@
+title Motion
+main
+  h1 In motion
+    enter fade up24 400ms
+  grid cols:6 md:4 sm:2 gap10
+    stagger 12ms
+    repeat 48
+      card p16 r12 bg#dfeeff Tile $i
+        hover scale1.05 200ms

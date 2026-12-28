@@ -1,0 +1,10 @@
+title Store
+@bag=0
+component Product id
+  card p16 bg#dcefff
+    h2 Item $id
+    btn Add -> bag++
+h1 Cart {bag}
+grid cols:4 md:2 sm:1 gap12
+  repeat 32
+    Product $i

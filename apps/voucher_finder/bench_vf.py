@@ -9,7 +9,7 @@ Runs clean multi-trial median timings on:
 from __future__ import annotations
 import base64, gzip, hashlib, io, json, os, random, re, shutil, socket, statistics, subprocess, sys, time, zipfile, zlib
 
-VF_EXE = r"D:\Air\voucher_finder\vf.exe"
+VF_EXE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vf.exe")
 VF_PY_DIR = r"D:\Voucher Finder"
 sys.path.insert(0, VF_PY_DIR)
 from backend import core as py_core

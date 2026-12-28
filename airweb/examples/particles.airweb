@@ -1,0 +1,7 @@
+title Dust
+h1 Dust
+scene dust
+  particles 100000
+  color #59ccff
+  backend webgpu
+  gravity .02
