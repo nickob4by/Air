@@ -1,0 +1,171 @@
+# lib/zip_read.airs — Pure-Air ZIP archive reader (STORED + DEFLATE via lib/inflate.airs)
+# Zero C, zero external dependencies.
+#
+# Public API:
+#   ^zr_extract(zip:p, zlen:i, name:p, nlen:i, out_len:p) -> p (NULL if not found)
+
+fn ^zr_u16 i p i
+  blk @entry %buf:p %off:i
+    let %k1 = ki1
+    let %k8 = ki8
+    let %b0 = g%buf, %off
+    let %o1 = !a%off, %k1
+    let %b1 = g%buf, %o1
+    let %s1 = S%b1, %k8
+    let %v = O%b0, %s1
+    R%v
+
+fn ^zr_u32 i p i
+  blk @entry %buf:p %off:i
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k8 = ki8
+    let %k16 = ki16
+    let %k24 = ki24
+    let %b0 = g%buf, %off
+    let %o1 = !a%off, %k1
+    let %b1 = g%buf, %o1
+    let %o2 = !a%off, %k2
+    let %b2 = g%buf, %o2
+    let %o3 = !a%off, %k3
+    let %b3 = g%buf, %o3
+    let %s1 = S%b1, %k8
+    let %s2 = S%b2, %k16
+    let %s3 = S%b3, %k24
+    let %a1 = O%b0, %s1
+    let %a2 = O%a1, %s2
+    let %v = O%a2, %s3
+    R%v
+
+fn ^zr_extract p p i p i p
+  blk @entry %zip:p %zlen:i %name:p %nlen:i %out_len:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k4 = ki4
+    let %k8 = ki8
+    let %k10 = ki10
+    let %k12 = ki12
+    let %k16 = ki16
+    let %k20 = ki20
+    let %k22 = ki22
+    let %k24 = ki24
+    let %k26 = ki26
+    let %k28 = ki28
+    let %k30 = ki30
+    let %k32 = ki32
+    let %k42 = ki42
+    let %k46 = ki46
+    let %k64 = ki64
+    let %np = kp0
+    let %ok_z = G%zlen, %k22
+    let %eq_z = E%zlen, %k22
+    let %ok_sz = O%ok_z, %eq_z
+    T%ok_sz ? @eocd_init() : @miss()
+  blk @eocd_init
+    let %eocd_sig = ki101010256
+    let %cd_sig = ki33639248
+    let %lf_sig = ki67324752
+    let %max_back = ki65557
+    let %start = !s%zlen, %k22
+    let %min0 = !s%zlen, %max_back
+    let %neg = L%min0, %k0
+    let %min_p = Q%neg, %k0, %min0
+    J@eocd_lp(%start)
+  blk @eocd_lp %ep:i
+    let %ge = G%ep, %min_p
+    let %eq = E%ep, %min_p
+    let %ok = O%ge, %eq
+    T%ok ? @eocd_chk() : @miss()
+  blk @eocd_chk
+    let %sig = c^zr_u32(%zip, %ep)
+    let %hit = E%sig, %eocd_sig
+    let %ep1 = !s%ep, %k1
+    T%hit ? @eocd_hit(%ep) : @eocd_lp(%ep1)
+  blk @eocd_hit %eo:i
+    let %o_cnt = !a%eo, %k10
+    let %cd_cnt = c^zr_u16(%zip, %o_cnt)
+    let %o_off = !a%eo, %k16
+    let %cd_off = c^zr_u32(%zip, %o_off)
+    J@cd_lp(%k0, %cd_off)
+  blk @cd_lp %ci:i %cp:i
+    let %lt = L%ci, %cd_cnt
+    T+%lt ? @cd_chk() : @miss()
+  blk @cd_chk
+    let %cend = !a%cp, %k46
+    let %inb = L%cend, %zlen
+    let %inbe = E%cend, %zlen
+    let %okb = O%inb, %inbe
+    T%okb ? @cd_sig_chk() : @miss()
+  blk @cd_sig_chk
+    let %cs = c^zr_u32(%zip, %cp)
+    let %csok = E%cs, %cd_sig
+    T%csok ? @cd_read() : @miss()
+  blk @cd_read
+    let %o_nl = !a%cp, %k28
+    let %fn_len = c^zr_u16(%zip, %o_nl)
+    let %o_el = !a%cp, %k30
+    let %ex_len = c^zr_u16(%zip, %o_el)
+    let %o_cl = !a%cp, %k32
+    let %cm_len = c^zr_u16(%zip, %o_cl)
+    let %np_off = !a%cp, %k46
+    let %nxt0 = !a%np_off, %fn_len
+    let %nxt1 = !a%nxt0, %ex_len
+    let %nxt_cp = !a%nxt1, %cm_len
+    let %ci1 = !a%ci, %k1
+    let %len_eq = E%fn_len, %nlen
+    T%len_eq ? @cd_cmp() : @cd_lp(%ci1, %nxt_cp)
+  blk @cd_cmp
+    let %fp_z = z%zip, %np_off
+    let %cm = Y15(%fp_z, %name, %nlen)
+    let %eq = E%cm, %k0
+    T%eq ? @found() : @cd_lp(%ci1, %nxt_cp)
+  blk @found
+    let %o_m = !a%cp, %k10
+    let %method = c^zr_u16(%zip, %o_m)
+    let %o_cs = !a%cp, %k20
+    let %csz = c^zr_u32(%zip, %o_cs)
+    let %o_us = !a%cp, %k24
+    let %usz = c^zr_u32(%zip, %o_us)
+    let %o_lh = !a%cp, %k42
+    let %lho = c^zr_u32(%zip, %o_lh)
+    let %ls = c^zr_u32(%zip, %lho)
+    let %lsok = E%ls, %lf_sig
+    T%lsok ? @lf_ok() : @miss()
+  blk @lf_ok
+    let %lo_nl = !a%lho, %k26
+    let %l_nl = c^zr_u16(%zip, %lo_nl)
+    let %lo_el = !a%lho, %k28
+    let %l_el = c^zr_u16(%zip, %lo_el)
+    let %d0 = !a%lho, %k30
+    let %d1 = !a%d0, %l_nl
+    let %data_off = !a%d1, %l_el
+    let %is_store = E%method, %k0
+    T%is_store ? @do_store() : @chk_def()
+  blk @do_store
+    let %cap_s = !a%usz, %k1
+    let %ob_s = Y0(%cap_s)
+    let %src_s = z%zip, %data_off
+    Y13(%ob_s, %src_s, %usz)
+    w%out_len, %k0, %usz
+    R%ob_s
+  blk @chk_def
+    let %is_def = E%method, %k8
+    T%is_def ? @do_def() : @miss()
+  blk @do_def
+    let %dcap = !a%usz, %k64
+    let %ob_d = Y0(%dcap)
+    let %src_d = z%zip, %data_off
+    let %got = c^inflate(%src_d, %csz, %ob_d, %dcap)
+    let %bad = L%got, %k0
+    T-%bad ? @def_err() : @def_ok()
+  blk @def_err
+    Y8(%ob_d)
+    R%np
+  blk @def_ok
+    w%out_len, %k0, %got
+    R%ob_d
+  blk @miss
+    w%out_len, %k0, %k0
+    R%np
