@@ -719,10 +719,51 @@ fn ^ocr_read_line i p i i i p p p i
     let %room = L%ol, %max_out
     T%room ? @do_ch() : @done()
   blk @do_ch
-    let %ch = c^ocr_classify(%ink, %w, %x, %x1_end, %y0, %y1, %atlas)
+    # If ink box is wider than 1.25 * line_height (touching glyphs like 'MM'),
+    # split at the minimum ink column in the middle third [x+bw/3, x+2*bw/3].
+    let %bw = !s%x1_end, %x
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k5 = ki5
+    let %bw4 = !m%bw, %k4
+    let %lh5 = !m%lh, %k5
+    let %is_wide = G%bw4, %lh5
+    T%is_wide ? @find_split() : @single_ch(%x1_end)
+  blk @find_split
+    let %bw3 = !d%bw, %k3
+    let %s_lo = !a%x, %bw3
+    let %bw23 = !m%bw3, %k2
+    let %s_hi = !a%x, %bw23
+    let %init_v = li%col_cnt, %s_lo
+    J@sp_lp(%s_lo, %init_v, %s_lo)
+  blk @sp_lp %sx:i %bv:i %bx:i
+    let %le = L%sx, %s_hi
+    let %eq = E%sx, %s_hi
+    let %ok = O%le, %eq
+    T+%ok ? @sp_c() : @sp_emit(%bx)
+  blk @sp_c
+    let %cv = li%col_cnt, %sx
+    let %lt_b = L%cv, %bv
+    let %nbv = Q%lt_b, %cv, %bv
+    let %nbx = Q%lt_b, %sx, %bx
+    let %sx1 = !a%sx, %k1
+    J@sp_lp(%sx1, %nbv, %nbx)
+  blk @sp_emit %mid:i
+    let %ch1 = c^ocr_classify(%ink, %w, %x, %mid, %y0, %y1, %atlas)
+    p%out, %ol, %ch1
+    let %ol1 = !a%ol, %k1
+    let %rm2 = L%ol1, %max_out
+    T%rm2 ? @sp_emit2() : @done()
+  blk @sp_emit2
+    let %ch2 = c^ocr_classify(%ink, %w, %mid, %x1_end, %y0, %y1, %atlas)
+    p%out, %ol1, %ch2
+    let %ol2 = !a%ol1, %k1
+    J@xlp(%x1_end, %ol2, %x1_end)
+  blk @single_ch %end_x:i
+    let %ch = c^ocr_classify(%ink, %w, %x, %end_x, %y0, %y1, %atlas)
     p%out, %ol, %ch
     let %ol1 = !a%ol, %k1
-    J@xlp(%x1_end, %ol1, %x1_end)
+    J@xlp(%end_x, %ol1, %end_x)
   blk @done
     R%olen
 
