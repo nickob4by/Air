@@ -1,0 +1,741 @@
+# apps/air_ocr/air_ocr_win.airs — Pure-Air Windows OCR (zero model files, zero C, zero Python)
+# Built-in 5x7 ASCII glyph atlas (from lib/font8.airs) + Otsu adaptive threshold
+# + XY-projection line/char segmentation + Hamming/IoU glyph classifier.
+#
+# Usage: air_ocr_win <page.pgm>
+# Output: <y>\t<x>\t<text>\n (directly compatible with transmittal.py parse_lines)
+
+fn ^main i
+  blk @entry
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k8 = ki8
+    let %np = kp0
+    let %argc = Y6()
+    let %need = L%argc, %k2
+    T-%need ? @usage() : @open()
+  blk @usage
+    let %u = ks"usage: air_ocr_win <page.pgm>\n"
+    let %ul = ki30
+    Y10(%u, %ul)
+    R%k1
+  blk @open
+    let %path = Y7(%k1)
+    let %wp = Y11(%k8)
+    let %hp = Y11(%k8)
+    let %img = c^ocr_load_pgm(%path, %wp, %hp)
+    let %bad = E%img, %np
+    T-%bad ? @err() : @run()
+  blk @err
+    let %em = ks"error: failed to load PGM (P5)\n"
+    let %eml = ki31
+    Y10(%em, %eml)
+    R%k1
+  blk @run
+    let %w = li%wp, %k0
+    let %h = li%hp, %k0
+    Y8(%wp)
+    Y8(%hp)
+    let %sz = !m%w, %h
+    # 1. Otsu adaptive threshold -> binary ink mask (1=ink, 0=bg)
+    let %thr = c^ocr_otsu(%img, %sz)
+    let %ink = Y0(%sz)
+    x^ocr_binarize(%img, %ink, %sz, %thr)
+    Y8(%img)
+    # 2. Precompute 5x7 glyph masks for printable ASCII 33..126 (94 * 35 B = 3290 B)
+    let %k4096 = ki4096
+    let %atlas = Y11(%k4096)
+    x^ocr_build_atlas(%atlas)
+    # 3. Horizontal projection -> detect text lines
+    let %h8 = !m%h, %k8
+    let %w8 = !m%w, %k8
+    let %row_cnt = Y11(%h8)
+    x^ocr_row_proj(%ink, %w, %h, %row_cnt)
+    let %col_cnt = Y11(%w8)
+    let %line_buf = Y0(%k4096)
+    let %s_tab = ks"\t"
+    let %s_nl = ks"\n"
+    J@line_lp(%k0)
+  blk @line_lp %y:i
+    let %lt = L%y, %h
+    T+%lt ? @ls_chk() : @done()
+  blk @ls_chk
+    let %rc = li%row_cnt, %y
+    let %has = G%rc, %k0
+    T%has ? @line_end(%y) : @ls_adv()
+  blk @ls_adv
+    let %y1 = !a%y, %k1
+    J@line_lp(%y1)
+  blk @line_end %ye:i
+    let %lt = L%ye, %h
+    T+%lt ? @le_chk() : @line_got(%ye)
+  blk @le_chk
+    let %rc = li%row_cnt, %ye
+    let %has = G%rc, %k0
+    T%has ? @le_adv() : @line_got(%ye)
+  blk @le_adv
+    let %ye1 = !a%ye, %k1
+    J@line_end(%ye1)
+  blk @line_got %y1_end:i
+    let %lh = !s%y1_end, %y
+    let %k3 = ki3
+    let %tall = G%lh, %k3
+    T%tall ? @proc_line() : @line_lp(%y1_end)
+  blk @proc_line
+    # Vertical projection within [y, y1_end)
+    x^ocr_col_proj(%ink, %w, %y, %y1_end, %col_cnt)
+    let %nlen = c^ocr_read_line(%ink, %w, %y, %y1_end, %col_cnt, %atlas, %line_buf, %k4096)
+    let %any = G%nlen, %k0
+    T%any ? @emit_line() : @line_lp(%y1_end)
+  blk @emit_line
+    # Find first ink x for line coordinate
+    let %x0 = c^ocr_first_ink_x(%col_cnt, %w)
+    x^ocr_print_i64(%y)
+    Y9(%s_tab, %k1)
+    x^ocr_print_i64(%x0)
+    Y9(%s_tab, %k1)
+    Y9(%line_buf, %nlen)
+    Y9(%s_nl, %k1)
+    J@line_lp(%y1_end)
+  blk @done
+    Y8(%ink)
+    Y8(%atlas)
+    Y8(%row_cnt)
+    Y8(%col_cnt)
+    Y8(%line_buf)
+    R%k0
+
+# Helper: hex nibble -> 0..15
+fn ^ocr_hex i i
+  blk @entry %b:i
+    let %c48 = ki48
+    let %c55 = ki55
+    let %c57 = ki57
+    let %c87 = ki87
+    let %c97 = ki97
+    let %is_d = G%b, %c57
+    T-%is_d ? @alpha() : @digit()
+  blk @digit
+    let %v = !s%b, %c48
+    R%v
+  blk @alpha
+    let %gl = G%b, %c97
+    let %el = E%b, %c97
+    let %lo = O%gl, %el
+    let %sub = Q%lo, %c87, %c55
+    let %v = !s%b, %sub
+    R%v
+
+fn ^ocr_font_table p
+  blk @entry
+    let %t = ks"00000000000000040404040400040A0A00000000000A0A1F0A1F0A0A040F140E051E04181902040813030C12140815120D0C0408000000000204080808040208040202020408000A041F040A000004041F040400000000000404080000001F00000000000000000C0C000102040810000E11131519110E040C040404040E0E11010204081F1F02040201110E02060A121F02021F101E0101110E0608101E11110E1F0102040808080E11110E11110E0E11110F01020C000C0C000C0C00000C0C000C04080204081008040200001F001F0000080402010204080E1101020400040E11171517100E0E11111F1111111E11111E11111E0E11101010110E1C12111111121C1F10101E10101F1F10101E1010100E11101711110F1111111F1111110E04040404040E0702020202120C111214181412111010101010101F111B1515111111111915131111110E11111111110E1E11111E1010100E11111115120D1E11111E1412110F10100E01011E1F0404040404041111111111110E11111111110A041111111515150A11110A040A111111110A040404041F01020408101F0E08080808080E100804020100000E02020202020E040A11000000000000000000001F0804020000000000000E010F110F10101E1111111E00000E1010100E01010F1111110F00000E111F100E0609081C08080800000F110F010E1010161911111104000C0404040E0200060202120C101012141814120C04040404040E00001A151515150000161911111100000E1111110E00001E111E101000000D130F01010000161910101000000F100E011E08081C080809060000111111130D00001111110A040000111115150A0000110A040A11000011110F010E00001F0204081F02040408040402040404000404040804040204040800000815020000"
+    R%t
+
+# Unpack ASCII 32..126 into 95 * 35 byte binary masks (1=ink, 0=bg).
+fn ^ocr_build_atlas v p
+  blk @entry %atlas:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k4 = ki4
+    let %k5 = ki5
+    let %k7 = ki7
+    let %k14 = ki14
+    let %k35 = ki35
+    let %k95 = ki95
+    let %tbl = c^ocr_font_table()
+    J@glp(%k0)
+  blk @glp %gi:i
+    let %lt = L%gi, %k95
+    T+%lt ? @gbody() : @done()
+  blk @gbody
+    let %tbase = !m%gi, %k14
+    let %abase = !m%gi, %k35
+    J@rlp(%k0)
+  blk @rlp %r:i
+    let %lt = L%r, %k7
+    T+%lt ? @rbody() : @gnxt()
+  blk @rbody
+    let %r2 = !m%r, %k2
+    let %ho = !a%tbase, %r2
+    let %lo_o = !a%ho, %k1
+    let %hb = g%tbl, %ho
+    let %lb = g%tbl, %lo_o
+    let %hn = c^ocr_hex(%hb)
+    let %ln = c^ocr_hex(%lb)
+    let %hs = S%hn, %k4
+    let %bits = O%hs, %ln
+    let %r5 = !m%r, %k5
+    J@clp(%k0)
+  blk @clp %c:i
+    let %lt = L%c, %k5
+    T+%lt ? @cbody() : @rnxt()
+  blk @cbody
+    let %sh = !s%k4, %c
+    let %bv = H%bits, %sh
+    let %on = A%bv, %k1
+    let %ao = !a%abase, %r5
+    let %ao2 = !a%ao, %c
+    p%atlas, %ao2, %on
+    let %c1 = !a%c, %k1
+    J@clp(%c1)
+  blk @rnxt
+    let %r1 = !a%r, %k1
+    J@rlp(%r1)
+  blk @gnxt
+    let %g1 = !a%gi, %k1
+    J@glp(%g1)
+  blk @done
+    R
+
+# Load binary PGM (P5) image into freshly allocated u8 buffer.
+fn ^ocr_load_pgm p p p p
+  blk @entry %path:p %out_w:p %out_h:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k10 = ki10
+    let %k32 = ki32
+    let %k48 = ki48
+    let %k57 = ki57
+    let %k35 = ki35
+    let %k80 = ki80
+    let %k53 = ki53
+    let %np = kp0
+    let %rb = ks"rb"
+    let %fp = Y1(%path, %rb)
+    let %bad = E%fp, %np
+    T-%bad ? @fail() : @rd()
+  blk @fail
+    R%np
+  blk @rd
+    let %cap = ki67108864
+    let %buf = Y0(%cap)
+    let %nread = Y2(%buf, %cap, %fp)
+    Y4(%fp)
+    let %ok0 = G%nread, %k2
+    T+%ok0 ? @chk_p5() : @bfail()
+  blk @bfail
+    Y8(%buf)
+    R%np
+  blk @chk_p5
+    let %b0 = g%buf, %k0
+    let %b1 = g%buf, %k1
+    let %e0 = E%b0, %k80
+    let %e1 = E%b1, %k53
+    let %okm = A%e0, %e1
+    T+%okm ? @parse_w(%k2) : @bfail()
+  blk @skip_ws %p:i %ret_blk:i
+    let %lt = L%p, %nread
+    T+%lt ? @sw_c() : @bfail()
+  blk @sw_c
+    let %c = g%buf, %p
+    let %ec = E%c, %k35
+    T%ec ? @sw_com(%p) : @sw_sp()
+  blk @sw_com %cp:i
+    let %lt = L%cp, %nread
+    T+%lt ? @sc_c() : @bfail()
+  blk @sc_c
+    let %cc = g%buf, %cp
+    let %enl = E%cc, %k10
+    let %cp1 = !a%cp, %k1
+    T%enl ? @skip_ws(%cp1, %ret_blk) : @sw_com(%cp1)
+  blk @sw_sp
+    let %le = L%c, %k32
+    let %eq = E%c, %k32
+    let %ws = O%le, %eq
+    let %p1 = !a%p, %k1
+    T%ws ? @skip_ws(%p1, %ret_blk) : @sw_done()
+  blk @sw_done
+    let %r1 = E%ret_blk, %k1
+    T%r1 ? @pw_lp(%p, %k0) : @sw_d2()
+  blk @sw_d2
+    let %r2 = E%ret_blk, %k2
+    T%r2 ? @ph_lp(%p, %k0) : @pm_lp(%p, %k0)
+  blk @parse_w %p0:i
+    J@skip_ws(%p0, %k1)
+  blk @pw_lp %p:i %acc:i
+    let %c = g%buf, %p
+    let %g = G%c, %k48
+    let %ge = E%c, %k48
+    let %l = L%c, %k57
+    let %le = E%c, %k57
+    let %lo = O%g, %ge
+    let %hi = O%l, %le
+    let %isd = A%lo, %hi
+    T%isd ? @pw_a() : @skip_ws(%p, %k2)
+  blk @pw_a
+    let %dv = !s%c, %k48
+    let %m = !m%acc, %k10
+    let %na = !a%m, %dv
+    let %p1 = !a%p, %k1
+    w%out_w, %k0, %na
+    J@pw_lp(%p1, %na)
+  blk @ph_lp %p:i %acc:i
+    let %c = g%buf, %p
+    let %g = G%c, %k48
+    let %ge = E%c, %k48
+    let %l = L%c, %k57
+    let %le = E%c, %k57
+    let %lo = O%g, %ge
+    let %hi = O%l, %le
+    let %isd = A%lo, %hi
+    T%isd ? @ph_a() : @skip_ws(%p, %k3)
+  blk @ph_a
+    let %dv = !s%c, %k48
+    let %m = !m%acc, %k10
+    let %na = !a%m, %dv
+    let %p1 = !a%p, %k1
+    w%out_h, %k0, %na
+    J@ph_lp(%p1, %na)
+  blk @pm_lp %p:i %acc:i
+    let %c = g%buf, %p
+    let %g = G%c, %k48
+    let %ge = E%c, %k48
+    let %l = L%c, %k57
+    let %le = E%c, %k57
+    let %lo = O%g, %ge
+    let %hi = O%l, %le
+    let %isd = A%lo, %hi
+    T%isd ? @pm_a() : @copy_px()
+  blk @pm_a
+    let %dv = !s%c, %k48
+    let %m = !m%acc, %k10
+    let %na = !a%m, %dv
+    let %p1 = !a%p, %k1
+    J@pm_lp(%p1, %na)
+  blk @copy_px
+    let %k3 = ki3
+    let %px_start = !a%p, %k1
+    let %w = li%out_w, %k0
+    let %h = li%out_h, %k0
+    let %sz = !m%w, %h
+    let %end_need = !a%px_start, %sz
+    let %ok_s = L%end_need, %nread
+    let %eq_s = E%end_need, %nread
+    let %ok = O%ok_s, %eq_s
+    T+%ok ? @do_cp() : @bfail()
+  blk @do_cp
+    let %out = Y0(%sz)
+    let %src = z%buf, %px_start
+    Y13(%out, %src, %sz)
+    Y8(%buf)
+    R%out
+
+# Compute Otsu threshold (0..255).
+fn ^ocr_otsu i p i
+  blk @entry %img:p %sz:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k256 = ki256
+    let %k2048 = ki2048
+    let %hist = Y11(%k2048)
+    J@hlp(%k0, %k0)
+  blk @hlp %i:i %sum:i
+    let %lt = L%i, %sz
+    T+%lt ? @hstep() : @otsu_init()
+  blk @hstep
+    let %v = g%img, %i
+    let %c = li%hist, %v
+    let %c1 = !a%c, %k1
+    w%hist, %v, %c1
+    let %ns = !a%sum, %v
+    let %i1 = !a%i, %k1
+    J@hlp(%i1, %ns)
+  blk @otsu_init
+    let %kf0 = kf0.0
+    let %k128 = ki128
+    J@olp2(%k0, %k0, %k0, %kf0, %k128)
+  blk @olp2 %t:i %wb:i %sb:i %best_v:f %best_t:i
+    let %lt = L%t, %k256
+    T+%lt ? @ostep() : @done()
+  blk @ostep
+    let %hc = li%hist, %t
+    let %nwb = !a%wb, %hc
+    let %z0 = E%nwb, %k0
+    T%z0 ? @onxt(%nwb, %sb, %best_v, %best_t) : @o2()
+  blk @o2
+    let %wf = !s%sz, %nwb
+    let %z1 = E%wf, %k0
+    T%z1 ? @done() : @o3()
+  blk @o3
+    let %ts = !m%t, %hc
+    let %nsb = !a%sb, %ts
+    let %sf = !s%sum, %nsb
+    let %f_nwb = Cf%nwb
+    let %f_wf = Cf%wf
+    let %f_nsb = Cf%nsb
+    let %f_sf = Cf%sf
+    let %mb = !d%f_nsb, %f_nwb
+    let %mf = !d%f_sf, %f_wf
+    let %diff = !s%mb, %mf
+    let %d2 = !m%diff, %diff
+    let %p1 = !m%f_nwb, %f_wf
+    let %var = !m%p1, %d2
+    let %gt = G%var, %best_v
+    let %nbv = Q%gt, %var, %best_v
+    let %nbt = Q%gt, %t, %best_t
+    J@onxt(%nwb, %nsb, %nbv, %nbt)
+  blk @onxt %wb_n:i %sb_n:i %bv_n:f %bt_n:i
+    let %t1 = !a%t, %k1
+    J@olp2(%t1, %wb_n, %sb_n, %bv_n, %bt_n)
+  blk @done
+    Y8(%hist)
+    R%best_t
+
+fn ^ocr_binarize v p p i i
+  blk @entry %img:p %ink:p %sz:i %thr:i
+    let %k0 = ki0
+    let %k1 = ki1
+    J@lp(%k0)
+  blk @lp %i:i
+    let %lt = L%i, %sz
+    T+%lt ? @step() : @done()
+  blk @step
+    let %v = g%img, %i
+    let %lt_t = L%v, %thr
+    let %eq_t = E%v, %thr
+    let %dark = O%lt_t, %eq_t
+    let %b = Ci%dark
+    p%ink, %i, %b
+    let %i1 = !a%i, %k1
+    J@lp(%i1)
+  blk @done
+    R
+
+fn ^ocr_row_proj v p i i p
+  blk @entry %ink:p %w:i %h:i %row_cnt:p
+    let %k0 = ki0
+    let %k1 = ki1
+    J@ylp(%k0)
+  blk @ylp %y:i
+    let %lt = L%y, %h
+    T+%lt ? @xinit() : @done()
+  blk @xinit
+    let %base = !m%y, %w
+    J@xlp(%k0, %k0)
+  blk @xlp %x:i %acc:i
+    let %lt = L%x, %w
+    T+%lt ? @xstep() : @xend()
+  blk @xstep
+    let %idx = !a%base, %x
+    let %v = g%ink, %idx
+    let %na = !a%acc, %v
+    let %x1 = !a%x, %k1
+    J@xlp(%x1, %na)
+  blk @xend
+    w%row_cnt, %y, %acc
+    let %y1 = !a%y, %k1
+    J@ylp(%y1)
+  blk @done
+    R
+
+fn ^ocr_col_proj v p i i i p
+  blk @entry %ink:p %w:i %y0:i %y1:i %col_cnt:p
+    let %k0 = ki0
+    let %k1 = ki1
+    J@xlp(%k0)
+  blk @xlp %x:i
+    let %lt = L%x, %w
+    T+%lt ? @yinit() : @done()
+  blk @yinit
+    J@ylp(%y0, %k0)
+  blk @ylp %y:i %acc:i
+    let %lt = L%y, %y1
+    T+%lt ? @ystep() : @yend()
+  blk @ystep
+    let %base = !m%y, %w
+    let %idx = !a%base, %x
+    let %v = g%ink, %idx
+    let %na = !a%acc, %v
+    let %y1n = !a%y, %k1
+    J@ylp(%y1n, %na)
+  blk @yend
+    w%col_cnt, %x, %acc
+    let %x1 = !a%x, %k1
+    J@xlp(%x1)
+  blk @done
+    R
+
+fn ^ocr_first_ink_x i p i
+  blk @entry %col_cnt:p %w:i
+    let %k0 = ki0
+    let %k1 = ki1
+    J@lp(%k0)
+  blk @lp %x:i
+    let %lt = L%x, %w
+    T+%lt ? @c() : @ret0()
+  blk @c
+    let %v = li%col_cnt, %x
+    let %g = G%v, %k0
+    T%g ? @hit() : @adv()
+  blk @hit
+    R%x
+  blk @adv
+    let %x1 = !a%x, %k1
+    J@lp(%x1)
+  blk @ret0
+    R%k0
+
+# Classify a single glyph box [x0, x1) x [y0, y1) against the 5x7 atlas.
+# Returns ASCII code (33..126).
+fn ^ocr_classify i p i i i i i p
+  blk @entry %ink:p %w:i %x0:i %x1:i %y0:i %y1:i %atlas:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k5 = ki5
+    let %k7 = ki7
+    let %k32 = ki32
+    let %k35 = ki35
+    let %k45 = ki45
+    let %k95 = ki95
+    # 1. Tight vertical crop [ty0, ty1) inside [y0, y1)
+    J@top_lp(%y0)
+  blk @top_lp %y:i
+    let %lt = L%y, %y1
+    T+%lt ? @top_r() : @top_done(%y0)
+  blk @top_r
+    let %base = !m%y, %w
+    J@top_x(%x0)
+  blk @top_x %x:i
+    let %lt = L%x, %x1
+    T+%lt ? @top_c() : @top_adv()
+  blk @top_c
+    let %idx = !a%base, %x
+    let %v = g%ink, %idx
+    let %g = G%v, %k0
+    T%g ? @top_done(%y) : @top_xa()
+  blk @top_xa
+    let %x_n = !a%x, %k1
+    J@top_x(%x_n)
+  blk @top_adv
+    let %y_n = !a%y, %k1
+    J@top_lp(%y_n)
+  blk @top_done %ty0:i
+    let %ym1 = !s%y1, %k1
+    J@bot_lp(%ym1)
+  blk @bot_lp %y:i
+    let %ge = G%y, %ty0
+    let %eq = E%y, %ty0
+    let %ok = O%ge, %eq
+    T+%ok ? @bot_r() : @bot_done(%y1)
+  blk @bot_r
+    let %base = !m%y, %w
+    J@bot_x(%x0)
+  blk @bot_x %x:i
+    let %lt = L%x, %x1
+    T+%lt ? @bot_c() : @bot_adv()
+  blk @bot_c
+    let %idx = !a%base, %x
+    let %v = g%ink, %idx
+    let %g = G%v, %k0
+    let %y1p = !a%y, %k1
+    T%g ? @bot_done(%y1p) : @bot_xa()
+  blk @bot_xa
+    let %x_n = !a%x, %k1
+    J@bot_x(%x_n)
+  blk @bot_adv
+    let %y_n = !s%y, %k1
+    J@bot_lp(%y_n)
+  blk @bot_done %ty1:i
+    let %bw = !s%x1, %x0
+    let %bh = !s%ty1, %ty0
+    # Flat wide bar (bh * 2 < bw) -> '-' (avoids vertical stretch matching '#')
+    let %bh2 = !m%bh, %k2
+    let %is_dash = L%bh2, %bw
+    T%is_dash ? @ret_dash() : @do_sample()
+  blk @ret_dash
+    R%k45
+  blk @do_sample
+    # Sample box into 5x7 normalized mask
+    let %samp = Y11(%k35)
+    J@sr(%k0)
+  blk @sr %r:i
+    let %lt = L%r, %k7
+    T+%lt ? @sr_b() : @match_init()
+  blk @sr_b
+    let %r_mul = !m%r, %bh
+    let %ry0 = d%r_mul, %k7
+    let %r1 = !a%r, %k1
+    let %r1_mul = !m%r1, %bh
+    let %ry1_raw = d%r1_mul, %k7
+    let %same_y = E%ry1_raw, %ry0
+    let %ry1_a = !a%ry0, %k1
+    let %ry1 = Q%same_y, %ry1_a, %ry1_raw
+    J@sc(%k0)
+  blk @sc %c:i
+    let %lt = L%c, %k5
+    T+%lt ? @sc_b() : @sr_nxt()
+  blk @sc_b
+    let %c_mul = !m%c, %bw
+    let %cx0 = d%c_mul, %k5
+    let %c1 = !a%c, %k1
+    let %c1_mul = !m%c1, %bw
+    let %cx1_raw = d%c1_mul, %k5
+    let %same_x = E%cx1_raw, %cx0
+    let %cx1_a = !a%cx0, %k1
+    let %cx1 = Q%same_x, %cx1_a, %cx1_raw
+    # Check if any ink pixel in [ty0+ry0, ty0+ry1) x [x0+cx0, x0+cx1)
+    let %py_s = !a%ty0, %ry0
+    let %py_e = !a%ty0, %ry1
+    let %px_s = !a%x0, %cx0
+    let %px_e = !a%x0, %cx1
+    J@py(%py_s, %k0)
+  blk @py %pyi:i %hit:i
+    let %lt = L%pyi, %py_e
+    T+%lt ? @px(%px_s) : @sc_st()
+  blk @px %pxi:i
+    let %lt = L%pxi, %px_e
+    T+%lt ? @px_c() : @py_n()
+  blk @px_c
+    let %rb = !m%pyi, %w
+    let %idx = !a%rb, %pxi
+    let %v = g%ink, %idx
+    let %on = G%v, %k0
+    T%on ? @px_hit() : @px_n()
+  blk @px_hit
+    let %pn = !a%pyi, %k1
+    J@py(%pn, %k1)
+  blk @px_n
+    let %xn = !a%pxi, %k1
+    J@px(%xn)
+  blk @py_n
+    let %yn = !a%pyi, %k1
+    J@py(%yn, %hit)
+  blk @sc_st
+    let %r5 = !m%r, %k5
+    let %si = !a%r5, %c
+    p%samp, %si, %hit
+    let %cn = !a%c, %k1
+    J@sc(%cn)
+  blk @sr_nxt
+    let %rn = !a%r, %k1
+    J@sr(%rn)
+  blk @match_init
+    # Compare against printable glyphs 33..126 (gi = 1..94) using best match score
+    # Score = 2*TP - FP - FN (rewards matching ink strongly without false positives)
+    let %km9999 = ki-9999
+    J@mlp(%k1, %km9999, %k45)
+  blk @mlp %gi:i %best_s:i %best_ch:i
+    let %lt = L%gi, %k95
+    T+%lt ? @m_one() : @done()
+  blk @m_one
+    let %abase = !m%gi, %k35
+    J@mp(%k0, %k0)
+  blk @mp %pi:i %sc:i
+    let %lt = L%pi, %k35
+    T+%lt ? @mstep() : @m_end()
+  blk @mstep
+    let %aidx = !a%abase, %pi
+    let %sv = g%samp, %pi
+    let %tv = g%atlas, %aidx
+    let %eq = E%sv, %tv
+    let %km2 = ki-2
+    let %s_add = Q%eq, %k1, %km2
+    let %ns = !a%sc, %s_add
+    let %pi1 = !a%pi, %k1
+    J@mp(%pi1, %ns)
+  blk @m_end
+    let %gt = G%sc, %best_s
+    let %nbs = Q%gt, %sc, %best_s
+    let %ch_c = !a%gi, %k32
+    let %nbc = Q%gt, %ch_c, %best_ch
+    let %gi1 = !a%gi, %k1
+    J@mlp(%gi1, %nbs, %nbc)
+  blk @done
+    Y8(%samp)
+    R%best_ch
+
+fn ^ocr_read_line i p i i i p p p i
+  blk @entry %ink:p %w:i %y0:i %y1:i %col_cnt:p %atlas:p %out:p %max_out:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k32 = ki32
+    let %lh = !s%y1, %y0
+    let %sp_gap = !d%lh, %k2
+    let %km1 = ki-1
+    J@xlp(%k0, %k0, %km1)
+  blk @xlp %x:i %olen:i %prev_x1:i
+    let %lt = L%x, %w
+    T+%lt ? @xc() : @done()
+  blk @xc
+    let %cc = li%col_cnt, %x
+    let %has = G%cc, %k0
+    T%has ? @ce(%x) : @xa()
+  blk @xa
+    let %x1 = !a%x, %k1
+    J@xlp(%x1, %olen, %prev_x1)
+  blk @ce %xe:i
+    let %lt = L%xe, %w
+    T+%lt ? @cec() : @cg(%xe)
+  blk @cec
+    let %cc = li%col_cnt, %xe
+    let %has = G%cc, %k0
+    T%has ? @cea() : @cg(%xe)
+  blk @cea
+    let %xe1 = !a%xe, %k1
+    J@ce(%xe1)
+  blk @cg %x1_end:i
+    # Insert space if gap > lh / 2
+    let %has_prev = G%prev_x1, %k0
+    let %eq_prev = E%prev_x1, %k0
+    let %hp = O%has_prev, %eq_prev
+    T%hp ? @chk_gap() : @emit_ch(%olen)
+  blk @chk_gap
+    let %gap = !s%x, %prev_x1
+    let %is_sp = G%gap, %sp_gap
+    let %room = L%olen, %max_out
+    let %emit_s = A%is_sp, %room
+    T%emit_s ? @put_sp() : @emit_ch(%olen)
+  blk @put_sp
+    p%out, %olen, %k32
+    let %ol1 = !a%olen, %k1
+    J@emit_ch(%ol1)
+  blk @emit_ch %ol:i
+    let %room = L%ol, %max_out
+    T%room ? @do_ch() : @done()
+  blk @do_ch
+    let %ch = c^ocr_classify(%ink, %w, %x, %x1_end, %y0, %y1, %atlas)
+    p%out, %ol, %ch
+    let %ol1 = !a%ol, %k1
+    J@xlp(%x1_end, %ol1, %x1_end)
+  blk @done
+    R%olen
+
+fn ^ocr_print_i64 v i
+  blk @entry %n:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k10 = ki10
+    let %k32 = ki32
+    let %k48 = ki48
+    let %buf = Y0(%k32)
+    let %is0 = E%n, %k0
+    T-%is0 ? @zero() : @lp(%n, %k32)
+  blk @zero
+    let %p = ki31
+    p%buf, %p, %k48
+    let %bp = z%buf, %p
+    Y9(%bp, %k1)
+    Y8(%buf)
+    R
+  blk @lp %v:i %pos:i
+    let %gt = G%v, %k0
+    T+%gt ? @step() : @emit()
+  blk @step
+    let %q = !d%v, %k10
+    let %rm = r%v, %k10
+    let %ch = !a%rm, %k48
+    let %p1 = !s%pos, %k1
+    p%buf, %p1, %ch
+    J@lp(%q, %p1)
+  blk @emit
+    let %len = !s%k32, %pos
+    let %bp = z%buf, %pos
+    Y9(%bp, %len)
+    Y8(%buf)
+    R
