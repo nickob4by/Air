@@ -1,9 +1,10 @@
-# apps/air_ocr/air_ocr_win.airs — Pure-Air Windows OCR (zero model files, zero C, zero Python)
-# Built-in 5x7 ASCII glyph atlas (from lib/font8.airs) + Otsu adaptive threshold
-# + XY-projection line/char segmentation + Hamming/IoU glyph classifier.
-#
-# Usage: air_ocr_win <page.pgm>
-# Output: <y>\t<x>\t<text>\n (directly compatible with transmittal.py parse_lines)
+# apps/air_ocr/air_ocr_win.airs — Pure-Air Windows OCR v2
+# Zero external model files, zero C, zero Python, zero DLLs.
+# Features:
+#   - Exact file-size PGM (P5) loader via Y44 (stat) — no 64 MB malloc
+#   - Otsu adaptive threshold + XY-projection line/char segmentation
+#   - 8x12 multi-font bitboard atlas (font8 + Consolas + Arial, 41 document chars)
+#   - Hardware Y21 (popcnt64) Hamming matcher across 123 templates
 
 fn ^main i
   blk @entry
@@ -38,21 +39,20 @@ fn ^main i
     Y8(%wp)
     Y8(%hp)
     let %sz = !m%w, %h
-    # 1. Otsu adaptive threshold -> binary ink mask (1=ink, 0=bg)
     let %thr = c^ocr_otsu(%img, %sz)
     let %ink = Y0(%sz)
     x^ocr_binarize(%img, %ink, %sz, %thr)
     Y8(%img)
-    # 2. Precompute 5x7 glyph masks for printable ASCII 33..126 (94 * 35 B = 3290 B)
-    let %k4096 = ki4096
-    let %atlas = Y11(%k4096)
+    # Build 123 x 2 u64 bitboard atlas (1968 B)
+    let %k2048 = ki2048
+    let %atlas = Y11(%k2048)
     x^ocr_build_atlas(%atlas)
-    # 3. Horizontal projection -> detect text lines
     let %h8 = !m%h, %k8
     let %w8 = !m%w, %k8
     let %row_cnt = Y11(%h8)
     x^ocr_row_proj(%ink, %w, %h, %row_cnt)
     let %col_cnt = Y11(%w8)
+    let %k4096 = ki4096
     let %line_buf = Y0(%k4096)
     let %s_tab = ks"\t"
     let %s_nl = ks"\n"
@@ -83,13 +83,11 @@ fn ^main i
     let %tall = G%lh, %k3
     T%tall ? @proc_line() : @line_lp(%y1_end)
   blk @proc_line
-    # Vertical projection within [y, y1_end)
     x^ocr_col_proj(%ink, %w, %y, %y1_end, %col_cnt)
     let %nlen = c^ocr_read_line(%ink, %w, %y, %y1_end, %col_cnt, %atlas, %line_buf, %k4096)
     let %any = G%nlen, %k0
     T%any ? @emit_line() : @line_lp(%y1_end)
   blk @emit_line
-    # Find first ink x for line coordinate
     let %x0 = c^ocr_first_ink_x(%col_cnt, %w)
     x^ocr_print_i64(%y)
     Y9(%s_tab, %k1)
@@ -106,7 +104,6 @@ fn ^main i
     Y8(%line_buf)
     R%k0
 
-# Helper: hex nibble -> 0..15
 fn ^ocr_hex i i
   blk @entry %b:i
     let %c48 = ki48
@@ -127,69 +124,79 @@ fn ^ocr_hex i i
     let %v = !s%b, %sub
     R%v
 
-fn ^ocr_font_table p
+fn ^ocr_chars p
   blk @entry
-    let %t = ks"00000000000000040404040400040A0A00000000000A0A1F0A1F0A0A040F140E051E04181902040813030C12140815120D0C0408000000000204080808040208040202020408000A041F040A000004041F040400000000000404080000001F00000000000000000C0C000102040810000E11131519110E040C040404040E0E11010204081F1F02040201110E02060A121F02021F101E0101110E0608101E11110E1F0102040808080E11110E11110E0E11110F01020C000C0C000C0C00000C0C000C04080204081008040200001F001F0000080402010204080E1101020400040E11171517100E0E11111F1111111E11111E11111E0E11101010110E1C12111111121C1F10101E10101F1F10101E1010100E11101711110F1111111F1111110E04040404040E0702020202120C111214181412111010101010101F111B1515111111111915131111110E11111111110E1E11111E1010100E11111115120D1E11111E1412110F10100E01011E1F0404040404041111111111110E11111111110A041111111515150A11110A040A111111110A040404041F01020408101F0E08080808080E100804020100000E02020202020E040A11000000000000000000001F0804020000000000000E010F110F10101E1111111E00000E1010100E01010F1111110F00000E111F100E0609081C08080800000F110F010E1010161911111104000C0404040E0200060202120C101012141814120C04040404040E00001A151515150000161911111100000E1111110E00001E111E101000000D130F01010000161910101000000F100E011E08081C080809060000111111130D00001111110A040000111115150A0000110A040A11000011110F010E00001F0204081F02040408040402040404000404040804040204040800000815020000"
-    R%t
+    let %s = ks"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-/.:,"
+    R%s
 
-# Unpack ASCII 32..126 into 95 * 35 byte binary masks (1=ink, 0=bg).
+fn ^ocr_atlas_hex p
+  blk @entry
+    let %s = ks"cfdbfbe3e3c37c7c7cffc3cf383838383f3f3838ffff38381860e0c0c3c37c7cffff0c18c06078187860ffff7cffc3c0ff636f6c7c786060606060ffc0c0ff7f7f03ffff7cffc3c0c37f7f030f0c78787cffc3c30c187860e0c0ffff0c0c0c0cc37cffc3c3c37c7c7cffc3c3c0fcffc3c3c37c7c1c7c60c0c3ffffc3c3c37c7cc3c3c3c3c37fffc3c3c37f7f7fffc3c303030303c3c37c7c7cffc303c3c3c3c3e3631f1f1f7f63c3037f7f030303ffffffff0303037f7f030303ffff03030303c3fbfb03c3c37c7cfcffc3c3c3ffffc3c3c3c3c3c3c3c3c3383838383838ffffffff3838606060606060f8f81c7f63601b0f1f1b7b63c3c3c3e3631b0303030303030303ffff0303c3dbdbdbffefc3c3c3c3c3c3c3e3fbdbdfcfc3c3c3c3c3c3c3c3c3c3c3c37c7c7cffc3c3037fffc3c3c37f7f03030303dbc3c3c3c3c37c7cdcff63db1b7fffc3c3c37f7fc3e3631bc07c7f030303fcfc7fffc0c0181818181818ffff18181818c3c3c3c3c3c3c3c37cffc3c3c3c3c3c3c3c3c3c3187c6cc3dbdbdbc3c3c3c3c36cffdbdb6c187c6cefc3c3c3c3c3c36c18187c6cefc3c3c3181818180c187860e0c0ffffffff030cffffffffffffffffffffffff1c18186060c0c0c003030c0cffffffffffffffffffffffffff0000fffffffffffffffffff0f0f0f0f0f0f0f00f0f0f0fdf9bfbe3c7c6fe787eeec6c7383838383b3b3e38ff3838383830e0e0e0e27f3cff070e1ce07e3e60e0e07e3e7fe0e0c066666c6c787878706060ffffc0e0fe060606fefe7fe0c080c3e7ff030306fef87ee6c3c330307060c0c0ffff0c181818ff3e7ee7e3c3ff3cfee7c3c3fcfecfc3c3c67e383e70e0c066646c6c3c383838c3c6fefee37f7fe3c3e3ff3f7fe3c3c303030303060efef8fcde0e06c38383c3c3c3ff3f7f73c3c303ffff030303ffffff03030303ffff030303ffff03030303c3f3f303070efef8fccec6c3c3ffffc3c3c3c3c3c3c3c3c3383838383838ffffff383838c0c0c0c0c0c0fefeffe3c0c01f0f0f1b3b33e3c3e363733b0707070707070707ff070707dbdbffffefe7e7c7c3c3c3c3f3d3dbdbcfcfcfc7c3e3f3f3c3c3c3c3c3c67e3c7e66c7c37fe3e3c3c3c3ff3f03030303c7c3c3c3c3e77e3cf0b83c7e3b3f7fe3e3e3ff3fc3e3e363f0783e0e0606fe787fe2c0c0181818181818ffff18181818c3c3c3c3c3c3c3c37ecec7c36c6c6e46c6c6c7c338383c2cfffbfbdbc3c3c3c3e6e6e7ff3c3838387c6ce6c6c7e66e6c38383c6c6ec6c6c3181818181c18387070c0fefeff060e0cffffffffffffffffffffffff1c18383060e0c0800706060cfffffffcfc1010107c7cffff000000003fffff3fffff3f0070e0f0f0f0f870700f3f7878c38383c3c3c6fe387ceec6c3e0e0e0e3effef0e0e0e0e0e07870e0c0c3c7fe78ff070e1cc0e078e0c2c6fe387eeec3c366666c6c78786060606060ffc0c0e67e0606fefe7ee6c3c3c3c7ff7b02c6fe787ceec6831818307060e0ffff0c0c0818c7ee7eeec6c6fe787ecec383feeec7c3c3c7fe387eeec2c07e66643c3c3c3818c3c3c6fec3e37fe3c3c3ff3f7fe3c3c30303030383c6fe387ceec683838383c3c3c37f3f7ff3c3c303ffff030303ffffff030303037f7f030303ffff03030303f3f3030383c6fe38fcee8683c3c3ffc3c3c3c3c3c3c3c3c3ffffffffffffffffffffffffc0c0c0c0c0c0c0c07ee7c7c33b1f1f1f3b73e3c3c3e363730303030303030303ff030303afafe7e7c7c7c7c39bbbbbaffbdbdfcfcfc7c7c3c3e3e3f3c38383c3c3e67e3c3eeec2c37f7fe3c3c3c3ff3f03030303c3c3c3c3c3e77e3cfcfef7d33b3f7fc3c3c3ff3fc3e36373e0f87e07c3c3fe3c7eefc3c3181818181818ffff18181818c3c3c3c3c3c3c3c37effc3c36c6c6ec6c6c783831838383ceefafbfbbb9b9b9966666eee383838386c6ec687c7c66e6c18383c6c6ee6c783181818181c18387060e0fefeff07060effffffffffffffffffffffff1c181830307060c00706060effffffffffffffffffffffff0000000000ffffffffff0000c0c0ffffffffffff38f8f8c0"
+    R%s
+
+# Unpack 123 templates * 24 hex chars -> 123 * [lo:u64, hi:u64] (16 B each).
 fn ^ocr_build_atlas v p
   blk @entry %atlas:p
     let %k0 = ki0
     let %k1 = ki1
     let %k2 = ki2
     let %k4 = ki4
-    let %k5 = ki5
-    let %k7 = ki7
-    let %k14 = ki14
-    let %k35 = ki35
-    let %k95 = ki95
-    let %tbl = c^ocr_font_table()
-    J@glp(%k0)
-  blk @glp %gi:i
-    let %lt = L%gi, %k95
-    T+%lt ? @gbody() : @done()
-  blk @gbody
-    let %tbase = !m%gi, %k14
-    let %abase = !m%gi, %k35
-    J@rlp(%k0)
-  blk @rlp %r:i
-    let %lt = L%r, %k7
-    T+%lt ? @rbody() : @gnxt()
-  blk @rbody
-    let %r2 = !m%r, %k2
-    let %ho = !a%tbase, %r2
-    let %lo_o = !a%ho, %k1
-    let %hb = g%tbl, %ho
-    let %lb = g%tbl, %lo_o
-    let %hn = c^ocr_hex(%hb)
-    let %ln = c^ocr_hex(%lb)
-    let %hs = S%hn, %k4
-    let %bits = O%hs, %ln
-    let %r5 = !m%r, %k5
-    J@clp(%k0)
-  blk @clp %c:i
-    let %lt = L%c, %k5
-    T+%lt ? @cbody() : @rnxt()
-  blk @cbody
-    let %sh = !s%k4, %c
-    let %bv = H%bits, %sh
-    let %on = A%bv, %k1
-    let %ao = !a%abase, %r5
-    let %ao2 = !a%ao, %c
-    p%atlas, %ao2, %on
-    let %c1 = !a%c, %k1
-    J@clp(%c1)
-  blk @rnxt
-    let %r1 = !a%r, %k1
-    J@rlp(%r1)
-  blk @gnxt
+    let %k8 = ki8
+    let %k16 = ki16
+    let %k24 = ki24
+    let %nt = ki123
+    let %hx = c^ocr_atlas_hex()
+    J@lp(%k0)
+  blk @lp %gi:i
+    let %lt = L%gi, %nt
+    T+%lt ? @one() : @done()
+  blk @one
+    let %hb = !m%gi, %k24
+    let %ku0 = ku0
+    J@lo_r(%k0, %ku0)
+  blk @lo_r %bi:i %lo:u
+    let %lt = L%bi, %k16
+    T+%lt ? @lo_s() : @hi_init(%lo)
+  blk @lo_s
+    let %p = !a%hb, %bi
+    let %ch = g%hx, %p
+    let %nv = c^ocr_hex(%ch)
+    let %nu = Cu%nv
+    let %k4u = ku4
+    let %sh = S%lo, %k4u
+    let %nl = O%sh, %nu
+    let %b1 = !a%bi, %k1
+    J@lo_r(%b1, %nl)
+  blk @hi_init %lo_v:u
+    let %ku0 = ku0
+    J@hi_r(%k0, %ku0)
+  blk @hi_r %bi:i %hi:u
+    let %lt = L%bi, %k8
+    T+%lt ? @hi_s() : @store(%hi)
+  blk @hi_s
+    let %o1 = !a%hb, %k16
+    let %p = !a%o1, %bi
+    let %ch = g%hx, %p
+    let %nv = c^ocr_hex(%ch)
+    let %nu = Cu%nv
+    let %k4u = ku4
+    let %sh = S%hi, %k4u
+    let %nh = O%sh, %nu
+    let %b1 = !a%bi, %k1
+    J@hi_r(%b1, %nh)
+  blk @store %hi_v:u
+    let %i2 = !m%gi, %k2
+    let %i2p = !a%i2, %k1
+    let %lo_i = Ci%lo_v
+    let %hi_i = Ci%hi_v
+    w%atlas, %i2, %lo_i
+    w%atlas, %i2p, %hi_i
     let %g1 = !a%gi, %k1
-    J@glp(%g1)
+    J@lp(%g1)
   blk @done
     R
 
-# Load binary PGM (P5) image into freshly allocated u8 buffer.
+# Fast exact-size PGM (P5) loader using Y44 (stat).
 fn ^ocr_load_pgm p p p p
   blk @entry %path:p %out_w:p %out_h:p
     let %k0 = ki0
@@ -197,23 +204,32 @@ fn ^ocr_load_pgm p p p p
     let %k2 = ki2
     let %k3 = ki3
     let %k10 = ki10
+    let %k24 = ki24
     let %k32 = ki32
-    let %k48 = ki48
-    let %k57 = ki57
     let %k35 = ki35
-    let %k80 = ki80
+    let %k48 = ki48
     let %k53 = ki53
+    let %k57 = ki57
+    let %k80 = ki80
     let %np = kp0
-    let %rb = ks"rb"
-    let %fp = Y1(%path, %rb)
-    let %bad = E%fp, %np
-    T-%bad ? @fail() : @rd()
+    let %mb = Y11(%k24)
+    let %sr = Y44(%path, %mb)
+    let %fsz = li%mb, %k1
+    Y8(%mb)
+    let %ok_s = E%sr, %k0
+    let %ok_l = G%fsz, %k3
+    let %ok = A%ok_s, %ok_l
+    T+%ok ? @rd() : @fail()
   blk @fail
     R%np
   blk @rd
-    let %cap = ki67108864
-    let %buf = Y0(%cap)
-    let %nread = Y2(%buf, %cap, %fp)
+    let %rb = ks"rb"
+    let %fp = Y1(%path, %rb)
+    let %bad = E%fp, %np
+    T-%bad ? @fail() : @slurp()
+  blk @slurp
+    let %buf = Y0(%fsz)
+    let %nread = Y2(%buf, %fsz, %fp)
     Y4(%fp)
     let %ok0 = G%nread, %k2
     T+%ok0 ? @chk_p5() : @bfail()
@@ -226,8 +242,8 @@ fn ^ocr_load_pgm p p p p
     let %e0 = E%b0, %k80
     let %e1 = E%b1, %k53
     let %okm = A%e0, %e1
-    T+%okm ? @parse_w(%k2) : @bfail()
-  blk @skip_ws %p:i %ret_blk:i
+    T+%okm ? @skip_ws(%k2, %k1) : @bfail()
+  blk @skip_ws %p:i %rb_id:i
     let %lt = L%p, %nread
     T+%lt ? @sw_c() : @bfail()
   blk @sw_c
@@ -241,21 +257,19 @@ fn ^ocr_load_pgm p p p p
     let %cc = g%buf, %cp
     let %enl = E%cc, %k10
     let %cp1 = !a%cp, %k1
-    T%enl ? @skip_ws(%cp1, %ret_blk) : @sw_com(%cp1)
+    T%enl ? @skip_ws(%cp1, %rb_id) : @sw_com(%cp1)
   blk @sw_sp
     let %le = L%c, %k32
     let %eq = E%c, %k32
     let %ws = O%le, %eq
     let %p1 = !a%p, %k1
-    T%ws ? @skip_ws(%p1, %ret_blk) : @sw_done()
+    T%ws ? @skip_ws(%p1, %rb_id) : @sw_done()
   blk @sw_done
-    let %r1 = E%ret_blk, %k1
+    let %r1 = E%rb_id, %k1
     T%r1 ? @pw_lp(%p, %k0) : @sw_d2()
   blk @sw_d2
-    let %r2 = E%ret_blk, %k2
+    let %r2 = E%rb_id, %k2
     T%r2 ? @ph_lp(%p, %k0) : @pm_lp(%p, %k0)
-  blk @parse_w %p0:i
-    J@skip_ws(%p0, %k1)
   blk @pw_lp %p:i %acc:i
     let %c = g%buf, %p
     let %g = G%c, %k48
@@ -307,7 +321,6 @@ fn ^ocr_load_pgm p p p p
     let %p1 = !a%p, %k1
     J@pm_lp(%p1, %na)
   blk @copy_px
-    let %k3 = ki3
     let %px_start = !a%p, %k1
     let %w = li%out_w, %k0
     let %h = li%out_h, %k0
@@ -324,7 +337,6 @@ fn ^ocr_load_pgm p p p p
     Y8(%buf)
     R%out
 
-# Compute Otsu threshold (0..255).
 fn ^ocr_otsu i p i
   blk @entry %img:p %sz:i
     let %k0 = ki0
@@ -347,8 +359,8 @@ fn ^ocr_otsu i p i
   blk @otsu_init
     let %kf0 = kf0.0
     let %k128 = ki128
-    J@olp2(%k0, %k0, %k0, %kf0, %k128)
-  blk @olp2 %t:i %wb:i %sb:i %best_v:f %best_t:i
+    J@olp(%k0, %k0, %k0, %kf0, %k128)
+  blk @olp %t:i %wb:i %sb:i %best_v:f %best_t:i
     let %lt = L%t, %k256
     T+%lt ? @ostep() : @done()
   blk @ostep
@@ -380,7 +392,7 @@ fn ^ocr_otsu i p i
     J@onxt(%nwb, %nsb, %nbv, %nbt)
   blk @onxt %wb_n:i %sb_n:i %bv_n:f %bt_n:i
     let %t1 = !a%t, %k1
-    J@olp2(%t1, %wb_n, %sb_n, %bv_n, %bt_n)
+    J@olp(%t1, %wb_n, %sb_n, %bv_n, %bt_n)
   blk @done
     Y8(%hist)
     R%best_t
@@ -479,20 +491,20 @@ fn ^ocr_first_ink_x i p i
   blk @ret0
     R%k0
 
-# Classify a single glyph box [x0, x1) x [y0, y1) against the 5x7 atlas.
-# Returns ASCII code (33..126).
+# Fast 8x12 bitboard classifier using hardware Y21 (popcnt64) across 123 templates.
 fn ^ocr_classify i p i i i i i p
   blk @entry %ink:p %w:i %x0:i %x1:i %y0:i %y1:i %atlas:p
     let %k0 = ki0
     let %k1 = ki1
     let %k2 = ki2
-    let %k5 = ki5
-    let %k7 = ki7
-    let %k32 = ki32
-    let %k35 = ki35
+    let %k8 = ki8
+    let %k12 = ki12
     let %k45 = ki45
-    let %k95 = ki95
-    # 1. Tight vertical crop [ty0, ty1) inside [y0, y1)
+    let %k64 = ki64
+    let %ku0 = ku0
+    let %ku1 = ku1
+    let %nt = ki123
+    let %nc = ki41
     J@top_lp(%y0)
   blk @top_lp %y:i
     let %lt = L%y, %y1
@@ -543,42 +555,39 @@ fn ^ocr_classify i p i i i i i p
   blk @bot_done %ty1:i
     let %bw = !s%x1, %x0
     let %bh = !s%ty1, %ty0
-    # Flat wide bar (bh * 2 < bw) -> '-' (avoids vertical stretch matching '#')
+    # Flat horizontal bar (bh * 2 < bw) -> '-'
     let %bh2 = !m%bh, %k2
     let %is_dash = L%bh2, %bw
-    T%is_dash ? @ret_dash() : @do_sample()
+    T%is_dash ? @ret_dash() : @samp_init()
   blk @ret_dash
     R%k45
-  blk @do_sample
-    # Sample box into 5x7 normalized mask
-    let %samp = Y11(%k35)
-    J@sr(%k0)
-  blk @sr %r:i
-    let %lt = L%r, %k7
+  blk @samp_init
+    J@sr(%k0, %ku0, %ku0)
+  blk @sr %r:i %slo:u %shi:u
+    let %lt = L%r, %k12
     T+%lt ? @sr_b() : @match_init()
   blk @sr_b
     let %r_mul = !m%r, %bh
-    let %ry0 = d%r_mul, %k7
+    let %ry0 = d%r_mul, %k12
     let %r1 = !a%r, %k1
     let %r1_mul = !m%r1, %bh
-    let %ry1_raw = d%r1_mul, %k7
+    let %ry1_raw = d%r1_mul, %k12
     let %same_y = E%ry1_raw, %ry0
     let %ry1_a = !a%ry0, %k1
     let %ry1 = Q%same_y, %ry1_a, %ry1_raw
-    J@sc(%k0)
-  blk @sc %c:i
-    let %lt = L%c, %k5
-    T+%lt ? @sc_b() : @sr_nxt()
+    J@sc(%k0, %slo, %shi)
+  blk @sc %c:i %clo:u %chi:u
+    let %lt = L%c, %k8
+    T+%lt ? @sc_b() : @sr_nxt(%clo, %chi)
   blk @sc_b
     let %c_mul = !m%c, %bw
-    let %cx0 = d%c_mul, %k5
+    let %cx0 = d%c_mul, %k8
     let %c1 = !a%c, %k1
     let %c1_mul = !m%c1, %bw
-    let %cx1_raw = d%c1_mul, %k5
+    let %cx1_raw = d%c1_mul, %k8
     let %same_x = E%cx1_raw, %cx0
     let %cx1_a = !a%cx0, %k1
     let %cx1 = Q%same_x, %cx1_a, %cx1_raw
-    # Check if any ink pixel in [ty0+ry0, ty0+ry1) x [x0+cx0, x0+cx1)
     let %py_s = !a%ty0, %ry0
     let %py_e = !a%ty0, %ry1
     let %px_s = !a%x0, %cx0
@@ -606,48 +615,60 @@ fn ^ocr_classify i p i i i i i p
     let %yn = !a%pyi, %k1
     J@py(%yn, %hit)
   blk @sc_st
-    let %r5 = !m%r, %k5
-    let %si = !a%r5, %c
-    p%samp, %si, %hit
+    let %hb = N%hit, %k0
+    T%hb ? @set_bit() : @sc_nxt(%clo, %chi)
+  blk @set_bit
+    let %r8 = !m%r, %k8
+    let %bit = !a%r8, %c
+    let %in_lo = L%bit, %k64
+    T%in_lo ? @s_lo() : @s_hi()
+  blk @s_lo
+    let %bu = Cu%bit
+    let %msk = S%ku1, %bu
+    let %nlo = O%clo, %msk
+    J@sc_nxt(%nlo, %chi)
+  blk @s_hi
+    let %bi = !s%bit, %k64
+    let %bu = Cu%bi
+    let %msk = S%ku1, %bu
+    let %nhi = O%chi, %msk
+    J@sc_nxt(%clo, %nhi)
+  blk @sc_nxt %nlo:u %nhi:u
     let %cn = !a%c, %k1
-    J@sc(%cn)
-  blk @sr_nxt
+    J@sc(%cn, %nlo, %nhi)
+  blk @sr_nxt %nlo:u %nhi:u
     let %rn = !a%r, %k1
-    J@sr(%rn)
+    J@sr(%rn, %nlo, %nhi)
   blk @match_init
-    # Compare against printable glyphs 33..126 (gi = 1..94) using best match score
-    # Score = 2*TP - FP - FN (rewards matching ink strongly without false positives)
-    let %km9999 = ki-9999
-    J@mlp(%k1, %km9999, %k45)
-  blk @mlp %gi:i %best_s:i %best_ch:i
-    let %lt = L%gi, %k95
+    let %ctbl = c^ocr_chars()
+    let %k999 = ki999
+    J@mlp(%k0, %k999, %k0)
+  blk @mlp %gi:i %best_d:i %best_idx:i
+    let %lt = L%gi, %nt
     T+%lt ? @m_one() : @done()
   blk @m_one
-    let %abase = !m%gi, %k35
-    J@mp(%k0, %k0)
-  blk @mp %pi:i %sc:i
-    let %lt = L%pi, %k35
-    T+%lt ? @mstep() : @m_end()
-  blk @mstep
-    let %aidx = !a%abase, %pi
-    let %sv = g%samp, %pi
-    let %tv = g%atlas, %aidx
-    let %eq = E%sv, %tv
-    let %km2 = ki-2
-    let %s_add = Q%eq, %k1, %km2
-    let %ns = !a%sc, %s_add
-    let %pi1 = !a%pi, %k1
-    J@mp(%pi1, %ns)
-  blk @m_end
-    let %gt = G%sc, %best_s
-    let %nbs = Q%gt, %sc, %best_s
-    let %ch_c = !a%gi, %k32
-    let %nbc = Q%gt, %ch_c, %best_ch
+    let %i2 = !m%gi, %k2
+    let %i2p = !a%i2, %k1
+    let %tlo_i = li%atlas, %i2
+    let %thi_i = li%atlas, %i2p
+    let %tlo = Cu%tlo_i
+    let %thi = Cu%thi_i
+    let %xlo = X%slo, %tlo
+    let %xhi = X%shi, %thi
+    let %dlo_u = Y21(%xlo)
+    let %dhi_u = Y21(%xhi)
+    let %dlo = Ci%dlo_u
+    let %dhi = Ci%dhi_u
+    let %dist = !a%dlo, %dhi
+    let %better = L%dist, %best_d
+    let %nbd = Q%better, %dist, %best_d
+    let %cidx = r%gi, %nc
+    let %nbi = Q%better, %cidx, %best_idx
     let %gi1 = !a%gi, %k1
-    J@mlp(%gi1, %nbs, %nbc)
+    J@mlp(%gi1, %nbd, %nbi)
   blk @done
-    Y8(%samp)
-    R%best_ch
+    let %ch = g%ctbl, %best_idx
+    R%ch
 
 fn ^ocr_read_line i p i i i p p p i
   blk @entry %ink:p %w:i %y0:i %y1:i %col_cnt:p %atlas:p %out:p %max_out:i
@@ -680,7 +701,6 @@ fn ^ocr_read_line i p i i i p p p i
     let %xe1 = !a%xe, %k1
     J@ce(%xe1)
   blk @cg %x1_end:i
-    # Insert space if gap > lh / 2
     let %has_prev = G%prev_x1, %k0
     let %eq_prev = E%prev_x1, %k0
     let %hp = O%has_prev, %eq_prev
