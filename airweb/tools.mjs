@@ -2,7 +2,7 @@ import {buildSite} from './site.mjs'
 import {createRequire} from 'node:module'
 import {statSync,readFileSync,writeFileSync,mkdtempSync,rmSync,realpathSync,existsSync} from 'node:fs'
 import {tmpdir,homedir} from 'node:os'
-import {resolve} from 'node:path'
+import {resolve, dirname} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {compile} from './airweb.mjs'
 
@@ -85,7 +85,8 @@ export async function cli(args){
     console.log(buildSite(file,out));return
   }
   const source=readFileSync(file,'utf8')
-  const build=()=>compile(source,{wasm:args.includes('--wasm'),compactLoops:args.includes('--loops'),batch:args.includes('--batch')})
+  const baseDir=dirname(resolve(file))
+  const build=()=>compile(source,{wasm:args.includes('--wasm'),compactLoops:args.includes('--loops'),batch:args.includes('--batch'),baseDir})
   const html=build()
   const issues=warnings(source,html)
   for(const w of issues)console.warn(w)

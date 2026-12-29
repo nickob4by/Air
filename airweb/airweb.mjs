@@ -1,14 +1,53 @@
 #!/usr/bin/env node
 import {compileDocument} from './document.mjs'
-import {readFileSync, writeFileSync, mkdtempSync, rmSync} from 'node:fs'
+import {readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
 import {expand} from './compact.mjs'
 import {renderScenes} from './scene.mjs'
-import {resolve} from 'node:path'
+import {resolve, dirname, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 
 const escapeHTML = s => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const escapeAttr = s => escapeHTML(s).replaceAll('"','&quot;')
+const safeAttrs = new Set('href src alt id aria-label loading width height target rel type role title viewBox fill stroke stroke-width stroke-linecap stroke-linejoin d cx cy r x y x1 y1 x2 y2 points poster controls autoplay loop muted playsinline'.split(' '))
+const urlAttrs = new Set(['href','src','poster'])
+const voidTags = new Set(['input','img','source'])
+const viewTags = /^(input|img|source|canvas|article|form|label|table|thead|tbody|tr|th|td|ul|li|nav|main|section|header|footer|div|span|h[1-6]|p|button|strong|output|small|a|svg|video|picture|path|circle|rect|line|polyline|polygon)(?=[.\s]|$)([.\w-]*)(?: \[([a-zA-Z][\w-]*=(?:[^\]]*)|(?:controls|autoplay|loop|muted|playsinline)(?:\s+[^\]]*)?)\])?(?: @(\w+))?(?: (.*))?$/
+function parseAttrs(raw) {
+  if (!raw || !raw.trim()) return ''
+  let out = ''
+  const re = /([a-zA-Z][\w-]*)(?:=(?:"([^"]*)"|'([^']*)'|([^\s]+)))?/g
+  let m, last = 0
+  while ((m = re.exec(raw))) {
+    if (raw.slice(last, m.index).trim()) throw Error('invalid attribute syntax')
+    last = re.lastIndex
+    const [, key, dq, sq, bare] = m
+    if (!safeAttrs.has(key)) throw Error('unsupported attribute '+key)
+    const val = dq ?? sq ?? bare
+    if (val === undefined) { out += ' '+key; continue }
+    if (urlAttrs.has(key) && /^\s*(?:javascript|vbscript|data\s*:\s*text\/html)/i.test(val))
+      throw Error('unsafe URL in '+key)
+    out += ' '+key+'="'+escapeAttr(val)+'"'
+  }
+  if (raw.slice(last).trim()) throw Error('invalid attribute syntax')
+  return out
+}
+export function resolveIncludes(source, baseDir, seen = new Set()) {
+  if (!baseDir) return source
+  return source.split(/\r?\n/).map(raw => {
+    const m = /^(\s*)include\s+(.+?)\s*$/.exec(raw)
+    if (!m) return raw
+    const indent = m[1], target = m[2].replace(/^["']|["']$/g, '')
+    const full = resolve(baseDir, target)
+    if (seen.has(full)) throw Error('circular include '+target)
+    if (!existsSync(full)) throw Error('missing include '+target)
+    const next = new Set(seen)
+    next.add(full)
+    const body = resolveIncludes(readFileSync(full, 'utf8'), dirname(full), next)
+    return body.split(/\r?\n/).map(line => line.trim() ? indent + line : '').join('\n')
+  }).join('\n')
+}
 const integer = /^(0|[1-9]\d*)$/
 function literal(s) {
   if (!integer.test(s) || BigInt(s) > 9223372036854775807n)
@@ -131,8 +170,10 @@ function runtime(states, handlers, clicks, bindings, wasm, allButtons, outputs, 
   return '<script>{'+code+'}</script>'
 }
 
-export function compile(source, {wasm=false,compactLoops=false,batch=false}={}) {
+export function compile(source, {wasm=false,compactLoops=false,batch=false,baseDir=''}={}) {
   if(/^document\r?\n/.test(source))return compileDocument(source)
+  if(baseDir) source = resolveIncludes(source, baseDir)
+  else if(/^\s*include\s+/m.test(source)) throw Error('line 1 — include requires a file baseDir')
   let scenes=[],loops=[],taps=[]
   if(!/^view\s*$/m.test(source)) ({source,scenes,loops,taps}=expand(source,compactLoops))
   let buttonCount = 0, outputCount = 0
@@ -177,14 +218,21 @@ export function compile(source, {wasm=false,compactLoops=false,batch=false}={}) 
         if (raw.includes('\t') || !Number.isInteger(depth) || depth > stack.length)
           throw Error('indent children by two spaces')
         close(depth)
-        if(depth && !stack[depth-1])throw Error("input cannot contain children")
-        m = /^(input|canvas|article|form|label|table|thead|tbody|tr|th|td|ul|li|nav|main|section|header|footer|div|span|h[1-6]|p|button|strong|output|small)([.\w-]*)(?: @(\w+))?(?: (.*))?$/.exec(s)
+        if(depth && !stack[depth-1])throw Error(stack[depth-1]===''?"void element cannot contain children":"input cannot contain children")
+        m = viewTags.exec(s)
         if (!m || (m[2] && !/^([.][\w-]+)+$/.test(m[2]))) throw Error('invalid view element')
-        const [,tag,classes,action,content=''] = m
+        const [,tag,classes,rawAttrs,action,content=''] = m
         if(tag==='input'){
-          if(classes||action||! /^(email|text|number|search) [a-zA-Z_]\w*( required)?$/.test(content))throw Error('expected input type name [required]')
+          if(classes||rawAttrs||action||! /^(email|text|number|search) [a-zA-Z_]\w*( required)?$/.test(content))throw Error('expected input type name [required]')
           const [type,name,required]=content.split(' ')
           html+='<input type="'+type+'" name="'+name+'"'+(required?' required':'')+'>'
+          stack.push('')
+          continue
+        }
+        const attrStr = parseAttrs(rawAttrs)
+        if(voidTags.has(tag)){
+          if(action||content) throw Error(tag+' cannot have action or text content')
+          html+='<'+tag+(classes?' class="'+classes.slice(1).replaceAll('.',' ')+'"':'')+attrStr+'>'
           stack.push('')
           continue
         }
@@ -193,7 +241,7 @@ export function compile(source, {wasm=false,compactLoops=false,batch=false}={}) 
         if (tag === 'button') buttonCount++
         if (tag === 'output') outputCount++
         if (action) clicks.push(actions.get(action))
-        html += '<'+tag+(classes?' class="'+classes.slice(1).replaceAll('.',' ')+'"':'')+
+        html += '<'+tag+(classes?' class="'+classes.slice(1).replaceAll('.',' ')+'"':'')+attrStr+
           (action?' data-click':'')+'>'
         html += escapeHTML(content).replace(/\{(\w+)\}/g, (_,name) => {
           if (!states.has(name)) throw Error('unknown binding '+name)
@@ -229,7 +277,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error('Usage: node airweb.mjs input.airweb output.html [--wasm]')
     process.exitCode = 1
   } else {
-    try { writeFileSync(out,compile(readFileSync(src,'utf8'),{wasm:process.argv[4]==='--wasm'})) }
+    const abs = resolve(src)
+    try { writeFileSync(out,compile(readFileSync(abs,'utf8'),{wasm:process.argv[4]==='--wasm',baseDir:dirname(abs)})) }
     catch (e) { console.error(src+' '+e.message); process.exitCode = 1 }
   }
 }

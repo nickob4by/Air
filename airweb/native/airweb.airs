@@ -1,0 +1,856 @@
+# Pure-Air native Air Web compiler (airweb.airs -> airweb.air -> airweb.exe)
+# Usage: airweb input.airweb output.html
+# Pure Air: zero Node.js, zero .mjs, portable across Windows UCRT and Linux.
+#
+# Features:
+#   - title <text> header
+#   - include <relative/path.airweb> (depth <= 16, preserves indentation)
+#   - style section passthrough -> <style>...</style> (blocks '<' injection)
+#   - nested tags (2-space indent, up to 128 levels)
+#   - dot classes: a.nav.primary -> class="nav primary"
+#   - safe bracketed attributes: [href="#work" aria-label="Work" loading="lazy"]
+#     with HTML escaping and javascript:/vbscript: URL blocking
+#   - real web tags: a, img, source, picture, svg, path, circle, rect, line,
+#     polyline, polygon, video, plus all semantic HTML tags
+#   - void tags (img, source, input) emitted without closing tag
+#   - text HTML escaping (&, <, >)
+#   - blank lines and // comment lines ignored
+
+fn ^main i
+  blk @entry
+    let %z = ki0
+    let %one = ki1
+    let %two = ki2
+    let %three = ki3
+    let %null = kp0
+    let %argc = Y6()
+    let %ok = E%argc, %three
+    T%ok ? @open_in() : @fail()
+  blk @open_in
+    let %in_path = Y7(%one)
+    let %out_path = Y7(%two)
+    let %rb = ks"rb"
+    let %fp = Y1(%in_path, %rb)
+    let %no = E%fp, %null
+    T-%no ? @fail() : @read()
+  blk @read
+    let %raw_cap = ki1048577
+    let %src_cap = ki2097152
+    let %dst_cap = ki4194304
+    let %stk = ki2048
+    let %raw = Y11(%raw_cap)
+    let %src = Y0(%src_cap)
+    let %dst = Y0(%dst_cap)
+    let %tags = Y11(%stk)
+    let %lens = Y11(%stk)
+    let %voids = Y11(%stk)
+    let %raw_n = Y2(%raw, %raw_cap, %fp)
+    let %cl = Y4(%fp)
+    let %full = E%raw_n, %raw_cap
+    T-%full ? @fail() : @expand()
+  blk @expand
+    let %base_len = c^dirname_len(%in_path)
+    let %n = c^expand_inc(%raw, %raw_n, %src, %z, %src_cap, %in_path, %base_len, %z, %z)
+    let %bad_exp = L%n, %z
+    T%bad_exp ? @fail() : @init()
+  blk @init
+    let %h1 = ks"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"
+    let %h2 = ks"</title><style>"
+    let %h3 = ks"</style><body>"
+    let %def_css = ks"*,*::before,*::after{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,sans-serif}"
+    let %default_title = ks"Air Web"
+    let %nl = ki10
+    let %cr = ki13
+    let %space = ki32
+    let %dot = ki46
+    let %slash = ki47
+    let %lt = ki60
+    let %gt = ki62
+    let %amp = ki38
+    let %quot = ki34
+    let %lbr = ki91
+    let %rbr = ki93
+    let %max = ki128
+    let %end = ks"</body></html>"
+    let %skw5 = ks"style"
+    let %skw6 = ks"script"
+    let %five = ki5
+    let %six = ki6
+    let %style_pos = c^find_kw_pos(%src, %n, %skw5, %five)
+    let %script_pos = c^find_kw_pos(%src, %n, %skw6, %six)
+    let %s_before_js = L%style_pos, %script_pos
+    let %view_end = Q%s_before_js, %style_pos, %script_pos
+    let %style_end = Q%s_before_js, %script_pos, %n
+    let %js_before_s = L%script_pos, %style_pos
+    let %script_end = Q%js_before_s, %style_pos, %n
+    let %css_start = c^find_kw_body(%src, %style_end, %style_pos, %five)
+    let %js_start = c^find_kw_body(%src, %script_end, %script_pos, %six)
+    let %o0 = c^append(%dst, %z, %h1)
+    let %o1 = c^scan_title(%src, %view_end, %dst, %o0, %default_title)
+    let %o2 = c^append(%dst, %o1, %h2)
+    let %has_css = L%style_pos, %n
+    T%has_css ? @emit_css() : @emit_def_css()
+  blk @emit_css
+    let %o3 = c^copy_css(%src, %css_start, %style_end, %dst, %o2)
+    let %bad_css = L%o3, %z
+    T%bad_css ? @fail() : @after_css(%o3)
+  blk @emit_def_css
+    let %od = c^append(%dst, %o2, %def_css)
+    J@after_css(%od)
+  blk @after_css %oc:i
+    let %off = c^append(%dst, %oc, %h3)
+    J@line(%z, %off, %z)
+
+  blk @line %i:i %o:i %depth:i
+    let %done = E%i, %view_end
+    T-%done ? @finish() : @skip_ws(%i)
+  blk @skip_ws %a:i
+    let %c = g%src, %a
+    let %is_cr = E%c, %cr
+    let %is_nl = E%c, %nl
+    let %blank = O%is_cr, %is_nl
+    let %na = !a%a, %one
+    T%blank ? @line(%na, %o, %depth) : @chk_sp()
+  blk @chk_sp
+    let %sp = E%c, %space
+    T%sp ? @skip_ws(%na) : @chk_line_kind()
+  blk @chk_line_kind
+    let %width = !s%a, %i
+    let %is_sl = E%c, %slash
+    T%is_sl ? @skip_comment(%a) : @chk_title()
+  blk @skip_comment %k:i
+    let %endk = E%k, %view_end
+    T%endk ? @line(%k, %o, %depth) : @sc_c()
+  blk @sc_c
+    let %ck = g%src, %k
+    let %kn = !a%k, %one
+    let %knl = E%ck, %nl
+    T%knl ? @line(%kn, %o, %depth) : @skip_comment(%kn)
+  blk @chk_title
+    let %rem = !s%view_end, %a
+    let %has_t = G%rem, %three
+    T%has_t ? @cmp_title() : @level()
+  blk @cmp_title
+    let %tk = ks"title "
+    let %tp = z%src, %a
+    let %t6 = ki6
+    let %tc = Y15(%tp, %tk, %t6)
+    let %ist = E%tc, %z
+    T%ist ? @skip_comment(%a) : @level()
+  blk @level
+    let %odd = A%width, %one
+    let %bad_ind = N%odd, %z
+    T-%bad_ind ? @fail() : @bounds()
+  blk @bounds
+    let %level = H%width, %one
+    let %deep = G%level, %depth
+    T-%deep ? @fail() : @limit()
+  blk @limit
+    let %fits = L%level, %max
+    T+%fits ? @tag(%a) : @fail()
+
+  blk @tag %b:i
+    let %at_end = E%b, %view_end
+    T%at_end ? @validate(%b) : @tag_ch()
+  blk @tag_ch
+    let %ch = g%src, %b
+    let %is_d = E%ch, %dot
+    let %is_s = E%ch, %space
+    let %is_n = E%ch, %nl
+    let %is_r = E%ch, %cr
+    let %s1 = O%is_d, %is_s
+    let %s2 = O%is_n, %is_r
+    let %sep = O%s1, %s2
+    let %nb = !a%b, %one
+    T%sep ? @validate(%b) : @tag(%nb)
+
+  blk @validate %tb:i
+    let %tlen = !s%tb, %a
+    let %tptr = z%src, %a
+    let %valid = c^allowed(%tptr, %tlen)
+    T+%valid ? @open_tag() : @fail()
+
+  blk @open_tag
+    let %pos0 = c^close(%dst, %o, %tags, %lens, %voids, %depth, %level)
+    let %is_v = c^is_void(%tptr, %tlen)
+    w%tags, %level, %tptr
+    w%lens, %level, %tlen
+    w%voids, %level, %is_v
+    let %d_next = !a%level, %one
+    p%dst, %pos0, %lt
+    let %p1 = !a%pos0, %one
+    let %dptr = z%dst, %p1
+    let %cp = Y13(%dptr, %tptr, %tlen)
+    let %p2 = !a%p1, %tlen
+    J@chk_classes(%tb, %p2)
+
+  blk @chk_classes %ci:i %co:i
+    let %cend = E%ci, %view_end
+    T%cend ? @close_open_tag(%ci, %co) : @cc_ch()
+  blk @cc_ch
+    let %cc = g%src, %ci
+    let %cdot = E%cc, %dot
+    T%cdot ? @emit_class(%ci, %co) : @chk_attrs(%ci, %co)
+
+  blk @emit_class %si:i %so:i
+    let %cpref = ks" class=\""
+    let %so1 = c^append(%dst, %so, %cpref)
+    let %si1 = !a%si, %one
+    J@cls_loop(%si1, %so1)
+  blk @cls_loop %li:i %lo:i
+    let %lend = E%li, %view_end
+    T%lend ? @cls_end(%li, %lo) : @cls_ch()
+  blk @cls_ch
+    let %lc = g%src, %li
+    let %l_sp = E%lc, %space
+    let %l_nl = E%lc, %nl
+    let %l_cr = E%lc, %cr
+    let %le1 = O%l_sp, %l_nl
+    let %le2 = O%le1, %l_cr
+    T%le2 ? @cls_end(%li, %lo) : @cls_dot()
+  blk @cls_dot
+    let %li1 = !a%li, %one
+    let %is_dt = E%lc, %dot
+    let %out_c = Q%is_dt, %space, %lc
+    p%dst, %lo, %out_c
+    let %lo1 = !a%lo, %one
+    J@cls_loop(%li1, %lo1)
+  blk @cls_end %ei:i %eo:i
+    p%dst, %eo, %quot
+    let %eo1 = !a%eo, %one
+    J@chk_attrs(%ei, %eo1)
+
+  blk @chk_attrs %ai:i %ao:i
+    let %aend = E%ai, %view_end
+    T%aend ? @close_open_tag(%ai, %ao) : @ca_sp()
+  blk @ca_sp
+    let %ac = g%src, %ai
+    let %is_asp = E%ac, %space
+    let %ai1 = !a%ai, %one
+    T%is_asp ? @chk_attrs_post(%ai1, %ao) : @close_open_tag(%ai, %ao)
+  blk @chk_attrs_post %pi:i %po:i
+    let %pend = E%pi, %view_end
+    T%pend ? @close_open_tag(%pi, %po) : @cap_ch()
+  blk @cap_ch
+    let %pc = g%src, %pi
+    let %is_lb = E%pc, %lbr
+    T%is_lb ? @emit_attrs(%pi, %po) : @close_open_tag(%pi, %po)
+
+  blk @emit_attrs %xi:i %xo:i
+    let %xi1 = !a%xi, %one
+    let %bad_js = c^has_bad_url(%src, %view_end, %xi1)
+    T%bad_js ? @fail() : @ea_sp(%xi1, %xo)
+  blk @ea_sp %yi:i %yo:i
+    let %yend = E%yi, %view_end
+    T%yend ? @fail() : @ea_ch()
+  blk @ea_ch
+    let %yc = g%src, %yi
+    let %yi1 = !a%yi, %one
+    let %is_rb = E%yc, %rbr
+    T%is_rb ? @ea_done(%yi1, %yo) : @ea_emit()
+  blk @ea_emit
+    p%dst, %yo, %space
+    let %yo1 = !a%yo, %one
+    J@ea_copy(%yi, %yo1)
+  blk @ea_copy %ki:i %ko:i
+    let %kend = E%ki, %view_end
+    T%kend ? @fail() : @ek_ch()
+  blk @ek_ch
+    let %kc = g%src, %ki
+    let %ki1 = !a%ki, %one
+    let %k_rb = E%kc, %rbr
+    T%k_rb ? @ea_done(%ki1, %ko) : @ek_esc_lt()
+  blk @ek_esc_lt
+    let %k_lt = E%kc, %lt
+    T%k_lt ? @ek_lt() : @ek_esc_gt()
+  blk @ek_lt
+    let %el = ks"&lt;"
+    let %ko_l = c^append(%dst, %ko, %el)
+    J@ea_copy(%ki1, %ko_l)
+  blk @ek_esc_gt
+    let %k_gt = E%kc, %gt
+    T%k_gt ? @ek_gt() : @ek_plain()
+  blk @ek_gt
+    let %eg = ks"&gt;"
+    let %ko_g = c^append(%dst, %ko, %eg)
+    J@ea_copy(%ki1, %ko_g)
+  blk @ek_plain
+    p%dst, %ko, %kc
+    let %ko1 = !a%ko, %one
+    J@ea_copy(%ki1, %ko1)
+  blk @ea_done %zi:i %zo:i
+    let %zend = E%zi, %view_end
+    T%zend ? @close_open_tag(%zi, %zo) : @zd_sp()
+  blk @zd_sp
+    let %zc = g%src, %zi
+    let %is_zsp = E%zc, %space
+    let %zi1 = !a%zi, %one
+    let %next_i = Q%is_zsp, %zi1, %zi
+    J@close_open_tag(%next_i, %zo)
+
+  blk @close_open_tag %bi:i %bo:i
+    p%dst, %bo, %gt
+    let %bo1 = !a%bo, %one
+    J@body(%bi, %bo1)
+
+  blk @body %j:i %w:i
+    let %jend = E%j, %view_end
+    T%jend ? @line(%j, %w, %d_next) : @b_ch()
+  blk @b_ch
+    let %v = g%src, %j
+    let %j1 = !a%j, %one
+    let %b_nl = E%v, %nl
+    let %b_cr = E%v, %cr
+    let %b_end = O%b_nl, %b_cr
+    T%b_end ? @line(%j1, %w, %d_next) : @b_lt()
+  blk @b_lt
+    let %is_blt = E%v, %lt
+    T%is_blt ? @b_esc_lt() : @b_gt()
+  blk @b_esc_lt
+    let %elt = ks"&lt;"
+    let %wl = c^append(%dst, %w, %elt)
+    J@body(%j1, %wl)
+  blk @b_gt
+    let %is_bgt = E%v, %gt
+    T%is_bgt ? @b_esc_gt() : @b_amp()
+  blk @b_esc_gt
+    let %egt = ks"&gt;"
+    let %wg = c^append(%dst, %w, %egt)
+    J@body(%j1, %wg)
+  blk @b_amp
+    let %is_ba = E%v, %amp
+    T%is_ba ? @b_esc_amp() : @b_plain()
+  blk @b_esc_amp
+    let %ea = ks"&amp;"
+    let %wa = c^append(%dst, %w, %ea)
+    J@body(%j1, %wa)
+  blk @b_plain
+    p%dst, %w, %v
+    let %w1 = !a%w, %one
+    J@body(%j1, %w1)
+
+  blk @finish
+    let %tail = c^close(%dst, %o, %tags, %lens, %voids, %depth, %z)
+    let %has_js = L%script_pos, %n
+    T%has_js ? @emit_js() : @finish_end(%tail)
+  blk @emit_js
+    let %jopen = ks"<script>"
+    let %jclose = ks"</script>"
+    let %j0 = c^append(%dst, %tail, %jopen)
+    let %j1 = c^copy_script(%src, %js_start, %script_end, %dst, %j0)
+    let %bad_js_s = L%j1, %z
+    T%bad_js_s ? @fail() : @emit_js_close(%j1)
+  blk @emit_js_close %jc:i
+    let %j2 = c^append(%dst, %jc, %jclose)
+    J@finish_end(%j2)
+  blk @finish_end %ft:i
+    let %total = c^append(%dst, %ft, %end)
+    let %wb = ks"wb"
+    let %ofp = Y1(%out_path, %wb)
+    let %ono = E%ofp, %null
+    T-%ono ? @fail() : @write_out()
+  blk @write_out
+    let %wn = Y3(%dst, %total, %ofp)
+    let %ocl = Y4(%ofp)
+    R%z
+  blk @fail
+    R%one
+
+fn ^dirname_len ip
+  blk @entry %path:p
+    let %z = ki0
+    let %one = ki1
+    let %fsl = ki47
+    let %bsl = ki92
+    J@loop(%z, %z)
+  blk @loop %i:i %last:i
+    let %c = g%path, %i
+    let %end = E%c, %z
+    T%end ? @done(%last) : @chk()
+  blk @chk
+    let %i1 = !a%i, %one
+    let %is_f = E%c, %fsl
+    let %is_b = E%c, %bsl
+    let %is_s = O%is_f, %is_b
+    let %nlast = Q%is_s, %i1, %last
+    J@loop(%i1, %nlast)
+  blk @done %r:i
+    R%r
+
+fn ^expand_inc ipipiipiii
+  blk @entry %raw:p %rn:i %out:p %oo:i %cap:i %base:p %blen:i %depth:i %prefix:i
+    let %z = ki0
+    let %one = ki1
+    let %nl = ki10
+    let %cr = ki13
+    let %sp = ki32
+    let %eight = ki8
+    let %sixteen = ki16
+    let %neg1 = ki-1
+    let %null = kp0
+    let %ikw = ks"include "
+    let %skw = ks"style"
+    let %jskw = ks"script"
+    let %five = ki5
+    let %six = ki6
+    let %over = G%depth, %sixteen
+    T%over ? @err() : @line(%z, %oo, %z)
+  blk @line %i:i %o:i %in_style:i
+    let %done = E%i, %rn
+    T%done ? @ok(%o) : @chk_style(%i)
+  blk @chk_style %ls:i
+    let %t_style = N%in_style, %z
+    T%t_style ? @copy_line(%ls, %o, %in_style) : @try_style()
+  blk @try_style
+    let %rem0 = !s%rn, %ls
+    let %has5 = G%rem0, %five
+    T%has5 ? @cmp_style() : @try_script()
+  blk @cmp_style
+    let %sp0 = z%raw, %ls
+    let %sc = Y15(%sp0, %skw, %five)
+    let %seq = E%sc, %z
+    T%seq ? @chk_style_end() : @try_script()
+  blk @chk_style_end
+    let %after5 = !a%ls, %five
+    let %is_eof = E%after5, %rn
+    T%is_eof ? @copy_line(%ls, %o, %one) : @cse_ch()
+  blk @cse_ch
+    let %cs_c = g%raw, %after5
+    let %cs_nl = E%cs_c, %nl
+    let %cs_cr = E%cs_c, %cr
+    let %cs_end = O%cs_nl, %cs_cr
+    T%cs_end ? @copy_line(%ls, %o, %one) : @try_script()
+  blk @try_script
+    let %rem_s = !s%rn, %ls
+    let %has6 = G%rem_s, %six
+    T%has6 ? @cmp_script() : @lead(%ls)
+  blk @cmp_script
+    let %jsp0 = z%raw, %ls
+    let %jsc = Y15(%jsp0, %jskw, %six)
+    let %jseq = E%jsc, %z
+    T%jseq ? @chk_script_end() : @lead(%ls)
+  blk @chk_script_end
+    let %after6 = !a%ls, %six
+    let %jseof = E%after6, %rn
+    T%jseof ? @copy_line(%ls, %o, %one) : @jsse_ch()
+  blk @jsse_ch
+    let %js_c = g%raw, %after6
+    let %js_nl = E%js_c, %nl
+    let %js_cr = E%js_c, %cr
+    let %js_end = O%js_nl, %js_cr
+    T%js_end ? @copy_line(%ls, %o, %one) : @lead(%ls)
+  blk @lead %a:i
+    let %ca = g%raw, %a
+    let %is_sp = E%ca, %sp
+    let %a1 = !a%a, %one
+    T%is_sp ? @lead(%a1) : @chk_inc()
+  blk @chk_inc
+    let %ind = !s%a, %ls
+    let %rem = !s%rn, %a
+    let %has8 = G%rem, %eight
+    T%has8 ? @cmp_inc() : @copy_line(%ls, %o, %in_style)
+  blk @cmp_inc
+    let %ip = z%raw, %a
+    let %ic = Y15(%ip, %ikw, %eight)
+    let %ieq = E%ic, %z
+    T%ieq ? @do_inc() : @copy_line(%ls, %o, %in_style)
+  blk @do_inc
+    let %ps = !a%a, %eight
+    J@inc_end(%ps)
+  blk @inc_end %pe:i
+    let %pend = E%pe, %rn
+    T%pend ? @open_inc(%pe) : @ie_ch()
+  blk @ie_ch
+    let %pc = g%raw, %pe
+    let %p_nl = E%pc, %nl
+    let %p_cr = E%pc, %cr
+    let %p_end = O%p_nl, %p_cr
+    let %pe1 = !a%pe, %one
+    T%p_end ? @open_inc(%pe) : @inc_end(%pe1)
+  blk @open_inc %pe_f:i
+    let %plen = !s%pe_f, %ps
+    let %plen1 = !a%plen, %one
+    let %fsize = !a%blen, %plen1
+    let %fpath = Y11(%fsize)
+    let %dcpy = Y13(%fpath, %base, %blen)
+    let %pdest = z%fpath, %blen
+    let %psrc = z%raw, %ps
+    let %pcpy = Y13(%pdest, %psrc, %plen)
+    p%fpath, %blen, %z
+    let %pcpy2 = Y13(%pdest, %psrc, %plen)
+    let %pend_idx = !a%blen, %plen
+    p%fpath, %pend_idx, %z
+    let %rb = ks"rb"
+    let %ifp = Y1(%fpath, %rb)
+    let %ino = E%ifp, %null
+    T-%ino ? @err() : @read_inc()
+  blk @read_inc
+    let %icap = ki1048577
+    let %ibuf = Y11(%icap)
+    let %in_n = Y2(%ibuf, %icap, %ifp)
+    let %icl = Y4(%ifp)
+    let %ifull = E%in_n, %icap
+    T-%ifull ? @err() : @recurse_inc()
+  blk @recurse_inc
+    let %nblen = c^dirname_len(%fpath)
+    let %d1 = !a%depth, %one
+    let %child_pref = !a%prefix, %ind
+    let %io2 = c^expand_inc(%ibuf, %in_n, %out, %o, %cap, %fpath, %nblen, %d1, %child_pref)
+    let %ibad = L%io2, %z
+    T%ibad ? @err() : @skip_inc_nl(%pe_f, %io2)
+  blk @skip_inc_nl %se:i %so:i
+    let %se_end = E%se, %rn
+    T%se_end ? @ok(%so) : @sin_ch()
+  blk @sin_ch
+    let %sc2 = g%raw, %se
+    let %se1 = !a%se, %one
+    let %snl = E%sc2, %nl
+    let %scr = E%sc2, %cr
+    let %sboth = O%snl, %scr
+    T%sboth ? @skip_inc_nl(%se1, %so) : @line(%se, %so, %in_style)
+  blk @copy_line %ci:i %co:i %st:i
+    let %cend = E%ci, %rn
+    T%cend ? @ok(%co) : @cl_pref_chk()
+  blk @cl_pref_chk
+    let %need_p = G%prefix, %z
+    T%need_p ? @cl_pref_st() : @cl_loop(%ci, %co, %st)
+  blk @cl_pref_st
+    let %not_st = E%st, %z
+    T%not_st ? @cl_pref_bl() : @cl_loop(%ci, %co, %st)
+  blk @cl_pref_bl
+    let %cv0 = g%raw, %ci
+    let %is_nl0 = E%cv0, %nl
+    let %is_cr0 = E%cv0, %cr
+    let %is_bl0 = O%is_nl0, %is_cr0
+    T%is_bl0 ? @cl_loop(%ci, %co, %st) : @cl_pad(%z, %co)
+  blk @cl_pad %pi:i %po:i
+    let %pdone = E%pi, %prefix
+    T%pdone ? @cl_loop(%ci, %po, %st) : @cl_pad_fit()
+  blk @cl_pad_fit
+    let %pfits = L%po, %cap
+    T%pfits ? @cl_pad_put() : @err()
+  blk @cl_pad_put
+    p%out, %po, %sp
+    let %pi1 = !a%pi, %one
+    let %po1 = !a%po, %one
+    J@cl_pad(%pi1, %po1)
+  blk @cl_loop %li:i %lo:i %lst:i
+    let %lend = E%li, %rn
+    T%lend ? @ok(%lo) : @cl_fit()
+  blk @cl_fit
+    let %fits = L%lo, %cap
+    T%fits ? @cl_ch() : @err()
+  blk @cl_ch
+    let %cv = g%raw, %li
+    p%out, %lo, %cv
+    let %li1 = !a%li, %one
+    let %lo1 = !a%lo, %one
+    let %cnl = E%cv, %nl
+    T%cnl ? @line(%li1, %lo1, %lst) : @cl_loop(%li1, %lo1, %lst)
+  blk @ok %ro:i
+    R%ro
+  blk @err
+    R%neg1
+
+fn ^find_kw_pos ipipi
+  blk @entry %src:p %n:i %kw:p %kwlen:i
+    let %z = ki0
+    let %one = ki1
+    let %nl = ki10
+    let %cr = ki13
+    J@line(%z)
+  blk @line %i:i
+    let %done = E%i, %n
+    T%done ? @ret(%n) : @chk(%i)
+  blk @chk %ls:i
+    let %rem = !s%n, %ls
+    let %has = G%rem, %kwlen
+    T%has ? @cmp() : @skip(%ls)
+  blk @cmp
+    let %p = z%src, %ls
+    let %c = Y15(%p, %kw, %kwlen)
+    let %eq = E%c, %z
+    T%eq ? @chk_end() : @skip(%ls)
+  blk @chk_end
+    let %after = !a%ls, %kwlen
+    let %eof = E%after, %n
+    T%eof ? @ret(%ls) : @ce_ch()
+  blk @ce_ch
+    let %cc = g%src, %after
+    let %is_nl = E%cc, %nl
+    let %is_cr = E%cc, %cr
+    let %is_e = O%is_nl, %is_cr
+    T%is_e ? @ret(%ls) : @skip(%ls)
+  blk @skip %k:i
+    let %kend = E%k, %n
+    T%kend ? @ret(%n) : @sk_ch()
+  blk @sk_ch
+    let %vc = g%src, %k
+    let %k1 = !a%k, %one
+    let %knl = E%vc, %nl
+    T%knl ? @line(%k1) : @skip(%k1)
+  blk @ret %r:i
+    R%r
+
+fn ^find_kw_body ipiii
+  blk @entry %src:p %n:i %pos:i %kwlen:i
+    let %one = ki1
+    let %nl = ki10
+    let %cr = ki13
+    let %eq = E%pos, %n
+    T%eq ? @done(%n) : @skip_kw()
+  blk @skip_kw
+    let %p = !a%pos, %kwlen
+    J@skip_nl(%p)
+  blk @skip_nl %i:i
+    let %end = E%i, %n
+    T%end ? @done(%n) : @ch()
+  blk @ch
+    let %c = g%src, %i
+    let %i1 = !a%i, %one
+    let %is_nl = E%c, %nl
+    let %is_cr = E%c, %cr
+    let %is_e = O%is_nl, %is_cr
+    T%is_e ? @skip_nl(%i1) : @done(%i)
+  blk @done %r:i
+    R%r
+
+fn ^copy_script ipiipi
+  blk @entry %src:p %start:i %n:i %dst:p %off:i
+    let %lt = ki60
+    let %one = ki1
+    let %eight = ki8
+    let %z = ki0
+    let %neg1 = ki-1
+    let %bad_tag = ks"</script"
+    let %bad_tag_u = ks"</SCRIPT"
+    J@loop(%start, %off)
+  blk @loop %i:i %o:i
+    let %end = E%i, %n
+    T%end ? @done(%o) : @ch()
+  blk @ch
+    let %c = g%src, %i
+    let %i1 = !a%i, %one
+    let %is_lt = E%c, %lt
+    T%is_lt ? @chk_close() : @put()
+  blk @chk_close
+    let %rem = !s%n, %i
+    let %has8 = G%rem, %eight
+    T%has8 ? @cmp_close() : @put()
+  blk @cmp_close
+    let %ptr = z%src, %i
+    let %c1 = Y15(%ptr, %bad_tag, %eight)
+    let %eq1 = E%c1, %z
+    T%eq1 ? @err() : @cmp_u()
+  blk @cmp_u
+    let %c2 = Y15(%ptr, %bad_tag_u, %eight)
+    let %eq2 = E%c2, %z
+    T%eq2 ? @err() : @put()
+  blk @put
+    p%dst, %o, %c
+    let %o1 = !a%o, %one
+    J@loop(%i1, %o1)
+  blk @done %ro:i
+    R%ro
+  blk @err
+    R%neg1
+
+fn ^copy_css ipiipi
+  blk @entry %src:p %start:i %n:i %dst:p %off:i
+    let %lt = ki60
+    let %nl = ki10
+    let %cr = ki13
+    let %one = ki1
+    let %neg1 = ki-1
+    J@loop(%start, %off)
+  blk @loop %i:i %o:i
+    let %end = E%i, %n
+    T%end ? @done(%o) : @ch()
+  blk @ch
+    let %c = g%src, %i
+    let %i1 = !a%i, %one
+    let %bad = E%c, %lt
+    T%bad ? @err() : @skip_nl()
+  blk @skip_nl
+    let %is_n = E%c, %nl
+    let %is_r = E%c, %cr
+    let %is_e = O%is_n, %is_r
+    T%is_e ? @loop(%i1, %o) : @put()
+  blk @put
+    p%dst, %o, %c
+    let %o1 = !a%o, %one
+    J@loop(%i1, %o1)
+  blk @done %ro:i
+    R%ro
+  blk @err
+    R%neg1
+
+fn ^append ipip
+  blk @entry %dst:p %off:i %str:p
+    let %z = ki0
+    let %one = ki1
+    J@loop(%z, %off)
+  blk @loop %i:i %o:i
+    let %v = g%str, %i
+    let %end = E%v, %z
+    T-%end ? @done() : @write()
+  blk @write
+    p%dst, %o, %v
+    let %ii = !a%i, %one
+    let %oo = !a%o, %one
+    J@loop(%ii, %oo)
+  blk @done
+    R%o
+
+fn ^scan_title ipipip
+  blk @entry %src:p %n:i %dst:p %off:i %def:p
+    let %z = ki0
+    let %one = ki1
+    let %six = ki6
+    let %nl = ki10
+    let %cr = ki13
+    let %tk = ks"title "
+    let %ok = G%n, %six
+    T%ok ? @chk() : @use_def()
+  blk @chk
+    let %c = Y15(%src, %tk, %six)
+    let %is_t = E%c, %z
+    T%is_t ? @copy(%six, %off) : @use_def()
+  blk @copy %i:i %o:i
+    let %end = E%i, %n
+    T%end ? @done(%o) : @ch()
+  blk @ch
+    let %v = g%src, %i
+    let %is_nl = E%v, %nl
+    let %is_cr = E%v, %cr
+    let %stop = O%is_nl, %is_cr
+    T%stop ? @done(%o) : @put()
+  blk @put
+    p%dst, %o, %v
+    let %i1 = !a%i, %one
+    let %o1 = !a%o, %one
+    J@copy(%i1, %o1)
+  blk @use_def
+    let %doff = c^append(%dst, %off, %def)
+    R%doff
+  blk @done %ro:i
+    R%ro
+
+fn ^close ipipppii
+  blk @entry %dst:p %off:i %tags:p %lens:p %voids:p %depth:i %target:i
+    let %z = ki0
+    let %one = ki1
+    let %gt = ki62
+    let %prefix = ks"</"
+    J@loop(%depth, %off)
+  blk @loop %d:i %o:i
+    let %finished = E%d, %target
+    T%finished ? @done() : @pop()
+  blk @pop
+    let %prev = !s%d, %one
+    let %v = li%voids, %prev
+    let %skip = N%v, %z
+    T%skip ? @loop(%prev, %o) : @emit_close()
+  blk @emit_close
+    let %p = lp%tags, %prev
+    let %l = li%lens, %prev
+    let %at = c^append(%dst, %o, %prefix)
+    let %ptr = z%dst, %at
+    let %copied = Y13(%ptr, %p, %l)
+    let %last = !a%at, %l
+    p%dst, %last, %gt
+    let %next = !a%last, %one
+    J@loop(%prev, %next)
+  blk @done
+    R%o
+
+fn ^is_void ipi
+  blk @entry %tag:p %len:i
+    let %one = ki1
+    let %zero = ki0
+    let %names = ks"img source input "
+    let %ok = c^in_list(%tag, %len, %names)
+    let %res = Q%ok, %one, %zero
+    R%res
+
+fn ^allowed qpi
+  blk @entry %tag:p %len:i
+    let %names = ks"main section header footer h1 h2 h3 h4 h5 h6 p div span strong small article aside ul li nav table thead tbody tr th td form label button output input a img source picture svg path circle rect line polyline polygon video "
+    let %ok = c^in_list(%tag, %len, %names)
+    R%ok
+
+fn ^in_list qpip
+  blk @entry %tag:p %len:i %names:p
+    let %space = ki32
+    let %zero = ki0
+    let %one = ki1
+    let %yes = kq1
+    let %no = kq0
+    J@loop(%zero, %zero)
+  blk @loop %a:i %b:i
+    let %c = g%names, %b
+    let %end = E%c, %zero
+    T-%end ? @bad() : @split()
+  blk @split
+    let %delim = E%c, %space
+    let %nb = !a%b, %one
+    T%delim ? @length() : @loop(%a, %nb)
+  blk @length
+    let %l = !s%b, %a
+    let %same = E%l, %len
+    T%same ? @match() : @loop(%nb, %nb)
+  blk @match
+    let %word = z%names, %a
+    let %cmp = Y15(%word, %tag, %len)
+    let %equal = E%cmp, %zero
+    T%equal ? @good() : @loop(%nb, %nb)
+  blk @good
+    R%yes
+  blk @bad
+    R%no
+
+fn ^has_bad_url qpii
+  blk @entry %src:p %n:i %start:i
+    let %rbr = ki93
+    let %one = ki1
+    let %eleven = ki11
+    let %nine = ki9
+    let %yes = kq1
+    let %no = kq0
+    let %js = ks"javascript:"
+    let %vb = ks"vbscript:"
+    J@loop(%start)
+  blk @loop %i:i
+    let %end = E%i, %n
+    T%end ? @safe() : @ch()
+  blk @ch
+    let %c = g%src, %i
+    let %stop = E%c, %rbr
+    T%stop ? @safe() : @chk_js()
+  blk @chk_js
+    let %rem = !s%n, %i
+    let %has11 = G%rem, %eleven
+    T%has11 ? @cmp_js() : @chk_vb()
+  blk @cmp_js
+    let %ptr = z%src, %i
+    let %cj = Y15(%ptr, %js, %eleven)
+    let %zj = ki0
+    let %eqj = E%cj, %zj
+    T%eqj ? @bad() : @chk_vb()
+  blk @chk_vb
+    let %rem2 = !s%n, %i
+    let %has9 = G%rem2, %nine
+    T%has9 ? @cmp_vb() : @step()
+  blk @cmp_vb
+    let %ptr2 = z%src, %i
+    let %cv = Y15(%ptr2, %vb, %nine)
+    let %zv = ki0
+    let %eqv = E%cv, %zv
+    T%eqv ? @bad() : @step()
+  blk @step
+    let %i1 = !a%i, %one
+    J@loop(%i1)
+  blk @bad
+    R%yes
+  blk @safe
+    R%no
