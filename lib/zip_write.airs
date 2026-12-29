@@ -1,0 +1,227 @@
+# lib/zip_write.airs — Pure-Air ZIP archive writer (RFC 1951 DEFLATE via lib/deflate.airs)
+# Zero C, zero external dependencies. Output passes zipfile.testzip(), Excel, LibreOffice.
+#
+# Handle layout (ptr -> i64[5]):
+#   [0] data_buf   (vm-style dynamic buffer: ptr -> i64[3] = [mem, len, cap])
+#   [1] cd_buf     (central directory buffer: ptr -> i64[3])
+#   [2] n_entries  (i64)
+#
+# Requires lib/deflate.airs (^deflate_raw, ^df_crc32) in same module.
+#
+# Public API:
+#   ^zw_new() -> p
+#   ^zw_add(zw:p, name:p, nlen:i, data:p, dlen:i) -> i (0=ok, -1=err)
+#   ^zw_finish(zw:p, out_len:p) -> p (pointer to finished ZIP bytes)
+#   ^zw_free(zw:p) -> v
+
+fn ^zw_buf_new p i
+  blk @entry %cap:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k24 = ki24
+    let %st = Y11(%k24)
+    let %m = Y0(%cap)
+    w%st, %k0, %m
+    w%st, %k1, %k0
+    w%st, %k2, %cap
+    R%st
+
+fn ^zw_buf_free v p
+  blk @entry %st:p
+    let %k0 = ki0
+    let %m = lp%st, %k0
+    Y8(%m)
+    Y8(%st)
+    R
+
+fn ^zw_buf_app v p p i
+  blk @entry %st:p %src:p %n:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %has = G%n, %k0
+    T%has ? @chk() : @dn()
+  blk @chk
+    let %len = li%st, %k1
+    let %cap = li%st, %k2
+    let %need = !a%len, %n
+    let %ov = G%need, %cap
+    T-%ov ? @grow() : @cp()
+  blk @grow
+    let %nc0 = !m%cap, %k2
+    let %sm = L%nc0, %need
+    let %nc = Q%sm, %need, %nc0
+    let %k4096 = ki4096
+    let %nc2 = !a%nc, %k4096
+    let %m0 = lp%st, %k0
+    let %m1 = Y12(%m0, %nc2)
+    w%st, %k0, %m1
+    w%st, %k2, %nc2
+    J@cp()
+  blk @cp
+    let %mem = lp%st, %k0
+    let %dst = z%mem, %len
+    Y13(%dst, %src, %n)
+    let %nl = !a%len, %n
+    w%st, %k1, %nl
+    J@dn()
+  blk @dn
+    R
+
+fn ^zw_new p
+  blk @entry
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k24 = ki24
+    let %k65536 = ki65536
+    let %k4096 = ki4096
+    let %zw = Y11(%k24)
+    let %db = c^zw_buf_new(%k65536)
+    let %cb = c^zw_buf_new(%k4096)
+    w%zw, %k0, %db
+    w%zw, %k1, %cb
+    w%zw, %k2, %k0
+    R%zw
+
+fn ^zw_add i p p i p i
+  blk @entry %zw:p %name:p %nlen:i %data:p %dlen:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k4 = ki4
+    let %k6 = ki6
+    let %k8 = ki8
+    let %k10 = ki10
+    let %k12 = ki12
+    let %k14 = ki14
+    let %k16 = ki16
+    let %k18 = ki18
+    let %k20 = ki20
+    let %k22 = ki22
+    let %k24 = ki24
+    let %k26 = ki26
+    let %k28 = ki28
+    let %k30 = ki30
+    let %k32 = ki32
+    let %k34 = ki34
+    let %k36 = ki36
+    let %k38 = ki38
+    let %k42 = ki42
+    let %k46 = ki46
+    let %k64 = ki64
+    let %db = lp%zw, %k0
+    let %cb = lp%zw, %k1
+    let %ne = li%zw, %k2
+    let %lho = li%db, %k1
+    # CRC32 of uncompressed data
+    let %crc = c^df_crc32(%data, %dlen)
+    # Compress with DEFLATE (fixed Huffman + LZ77)
+    let %k1024 = ki1024
+    let %ccap0 = !a%dlen, %k1024
+    let %ccap = !a%ccap0, %dlen
+    let %comp = Y0(%ccap)
+    let %clen = c^deflate_raw(%data, %dlen, %comp, %ccap)
+    let %cbad = L%clen, %k0
+    T-%cbad ? @fail() : @wr_lh()
+  blk @fail
+    Y8(%comp)
+    let %km1 = ki-1
+    R%km1
+  blk @wr_lh
+    # Local file header (30 B)
+    let %lh = Y11(%k64)
+    let %sig_lh = ki67324752
+    Y27(%lh, %k0, %sig_lh)
+    Y81(%lh, %k4, %k20)
+    Y81(%lh, %k6, %k0)
+    Y81(%lh, %k8, %k8)
+    Y81(%lh, %k10, %k0)
+    Y81(%lh, %k12, %k0)
+    Y27(%lh, %k14, %crc)
+    Y27(%lh, %k18, %clen)
+    Y27(%lh, %k22, %dlen)
+    Y81(%lh, %k26, %nlen)
+    Y81(%lh, %k28, %k0)
+    x^zw_buf_app(%db, %lh, %k30)
+    x^zw_buf_app(%db, %name, %nlen)
+    x^zw_buf_app(%db, %comp, %clen)
+    Y8(%comp)
+    # Central directory header (46 B)
+    let %sig_cd = ki33639248
+    let %ch = Y11(%k64)
+    Y27(%ch, %k0, %sig_cd)
+    Y81(%ch, %k4, %k20)
+    Y81(%ch, %k6, %k20)
+    Y81(%ch, %k8, %k0)
+    Y81(%ch, %k10, %k8)
+    Y81(%ch, %k12, %k0)
+    Y81(%ch, %k14, %k0)
+    Y27(%ch, %k16, %crc)
+    Y27(%ch, %k20, %clen)
+    Y27(%ch, %k24, %dlen)
+    Y81(%ch, %k28, %nlen)
+    Y81(%ch, %k30, %k0)
+    Y81(%ch, %k32, %k0)
+    Y81(%ch, %k34, %k0)
+    Y81(%ch, %k36, %k0)
+    Y27(%ch, %k38, %k0)
+    Y27(%ch, %k42, %lho)
+    x^zw_buf_app(%cb, %ch, %k46)
+    x^zw_buf_app(%cb, %name, %nlen)
+    Y8(%lh)
+    Y8(%ch)
+    let %ne1 = !a%ne, %k1
+    w%zw, %k2, %ne1
+    R%k0
+
+fn ^zw_finish p p p
+  blk @entry %zw:p %out_len:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k4 = ki4
+    let %k6 = ki6
+    let %k8 = ki8
+    let %k10 = ki10
+    let %k12 = ki12
+    let %k16 = ki16
+    let %k20 = ki20
+    let %k22 = ki22
+    let %k32 = ki32
+    let %db = lp%zw, %k0
+    let %cb = lp%zw, %k1
+    let %ne = li%zw, %k2
+    let %cd_off = li%db, %k1
+    let %cd_p = lp%cb, %k0
+    let %cd_sz = li%cb, %k1
+    x^zw_buf_app(%db, %cd_p, %cd_sz)
+    # End of central directory record (22 B)
+    let %eocd = Y11(%k32)
+    let %sig_e = ki101010256
+    Y27(%eocd, %k0, %sig_e)
+    Y81(%eocd, %k4, %k0)
+    Y81(%eocd, %k6, %k0)
+    Y81(%eocd, %k8, %ne)
+    Y81(%eocd, %k10, %ne)
+    Y27(%eocd, %k12, %cd_sz)
+    Y27(%eocd, %k16, %cd_off)
+    Y81(%eocd, %k20, %k0)
+    x^zw_buf_app(%db, %eocd, %k22)
+    Y8(%eocd)
+    let %zp = lp%db, %k0
+    let %zl = li%db, %k1
+    w%out_len, %k0, %zl
+    R%zp
+
+fn ^zw_free v p
+  blk @entry %zw:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %db = lp%zw, %k0
+    let %cb = lp%zw, %k1
+    x^zw_buf_free(%db)
+    x^zw_buf_free(%cb)
+    Y8(%zw)
+    R
