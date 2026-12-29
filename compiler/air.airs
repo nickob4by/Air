@@ -25,6 +25,7 @@ fn ^f0 i
     let %r17 = ks"build"
     let %r18 = ks"--raw"
     let %r19 = ks"--guard"
+    let %r_win = ks"--windows"
     let %r20 = ks"-o"
     let %r21 = ks"a.out"
     let %r22 = Y0(%r2)
@@ -103,7 +104,15 @@ fn ^f0 i
     J@b5(%r73,%r74,%r60)
   blk @b12
     let %r75 = c^f7(%r62,%r19)
-    T%r75?@b9():@b13()
+    T%r75?@b9():@b_winc()
+  blk @b_winc
+    let %r_wcmp = c^f7(%r62,%r_win)
+    T%r_wcmp?@b_wins():@b13()
+  blk @b_wins
+    let %r_wslot = ki39
+    w%r27,%r_wslot,%r1
+    let %r_wnext = !a%r58,%r1
+    J@b5(%r_wnext,%r59,%r60)
   blk @b13
     let %r76 = c^f7(%r62,%r20)
     T%r76?@b14():@b11()
@@ -4716,10 +4725,16 @@ fn ^f27 vpp
     x^f6(%r0,%r1,%s_libm,%r2,%l_libm)
     let %s_wl = ks"declare i64 @strlen(ptr) nounwind readonly\ndeclare i64 @sendmsg(i32, ptr, i32) nounwind\ndeclare i64 @recvmsg(i32, ptr, i32) nounwind\ndeclare i32 @memfd_create(ptr, i32) nounwind\ndeclare i32 @ftruncate(i32, i64) nounwind\ndeclare ptr @mmap(ptr, i64, i32, i32, i32, i64) nounwind\ndeclare i32 @munmap(ptr, i64) nounwind\ndeclare i32 @poll(ptr, i64, i32) nounwind\ndefine internal i64 @__air_unix_connect(ptr %path) nounwind {\nentry:\n  %pn = icmp eq ptr %path, null\n  br i1 %pn, label %err, label %mk\nmk:\n  %fd = call i32 @socket(i32 1, i32 1, i32 0)\n  %bad = icmp slt i32 %fd, 0\n  br i1 %bad, label %err, label %fill\nfill:\n  %sa = alloca [110 x i8], align 2\n  call void @llvm.memset.p0.i64(ptr %sa, i8 0, i64 110, i1 false)\n  store i16 1, ptr %sa, align 2\n  %sp = getelementptr inbounds i8, ptr %sa, i64 2\n  %ln = call i64 @strlen(ptr %path)\n  %okl = icmp ult i64 %ln, 108\n  %cl = select i1 %okl, i64 %ln, i64 107\n  call void @llvm.memcpy.p0.p0.i64(ptr %sp, ptr %path, i64 %cl, i1 false)\n  %rc = call i32 @connect(i32 %fd, ptr %sa, i32 110)\n  %ok = icmp eq i32 %rc, 0\n  br i1 %ok, label %done, label %err_cl\ndone:\n  %r = sext i32 %fd to i64\n  ret i64 %r\nerr_cl:\n  call i32 @close(i32 %fd)\n  br label %err\nerr:\n  ret i64 -1\n}\ndefine internal i64 @__air_unix_sendmsg(i64 %fd, ptr %buf, i64 %len, i64 %pass_fd) nounwind {\nentry:\n  %iov = alloca [16 x i8], align 8\n  store ptr %buf, ptr %iov, align 8\n  %il = getelementptr inbounds i8, ptr %iov, i64 8\n  store i64 %len, ptr %il, align 8\n  %msg = alloca [56 x i8], align 8\n  call void @llvm.memset.p0.i64(ptr %msg, i8 0, i64 56, i1 false)\n  %mip = getelementptr inbounds i8, ptr %msg, i64 16\n  store ptr %iov, ptr %mip, align 8\n  %mil = getelementptr inbounds i8, ptr %msg, i64 24\n  store i64 1, ptr %mil, align 8\n  %cmsg = alloca [24 x i8], align 8\n  %has = icmp sge i64 %pass_fd, 0\n  br i1 %has, label %with_fd, label %send\nwith_fd:\n  call void @llvm.memset.p0.i64(ptr %cmsg, i8 0, i64 24, i1 false)\n  store i64 20, ptr %cmsg, align 8\n  %clv = getelementptr inbounds i8, ptr %cmsg, i64 8\n  store i32 1, ptr %clv, align 4\n  %cty = getelementptr inbounds i8, ptr %cmsg, i64 12\n  store i32 1, ptr %cty, align 4\n  %cfd = getelementptr inbounds i8, ptr %cmsg, i64 16\n  %pf32 = trunc i64 %pass_fd to i32\n  store i32 %pf32, ptr %cfd, align 4\n  %mcp = getelementptr inbounds i8, ptr %msg, i64 32\n  store ptr %cmsg, ptr %mcp, align 8\n  %mcl = getelementptr inbounds i8, ptr %msg, i64 40\n  store i64 24, ptr %mcl, align 8\n  br label %send\nsend:\n  %f32 = trunc i64 %fd to i32\n  %r = call i64 @sendmsg(i32 %f32, ptr %msg, i32 0)\n  ret i64 %r\n}\ndefine internal i64 @__air_unix_recvmsg(i64 %fd, ptr %buf, i64 %len, ptr %out_fd) nounwind {\nentry:\n  %ofn = icmp ne ptr %out_fd, null\n  br i1 %ofn, label %init_fd, label %go\ninit_fd:\n  store i32 -1, ptr %out_fd, align 4\n  br label %go\ngo:\n  %iov = alloca [16 x i8], align 8\n  store ptr %buf, ptr %iov, align 8\n  %il = getelementptr inbounds i8, ptr %iov, i64 8\n  store i64 %len, ptr %il, align 8\n  %cmsg = alloca [24 x i8], align 8\n  call void @llvm.memset.p0.i64(ptr %cmsg, i8 0, i64 24, i1 false)\n  %msg = alloca [56 x i8], align 8\n  call void @llvm.memset.p0.i64(ptr %msg, i8 0, i64 56, i1 false)\n  %mip = getelementptr inbounds i8, ptr %msg, i64 16\n  store ptr %iov, ptr %mip, align 8\n  %mil = getelementptr inbounds i8, ptr %msg, i64 24\n  store i64 1, ptr %mil, align 8\n  %mcp = getelementptr inbounds i8, ptr %msg, i64 32\n  store ptr %cmsg, ptr %mcp, align 8\n  %mcl = getelementptr inbounds i8, ptr %msg, i64 40\n  store i64 24, ptr %mcl, align 8\n  %f32 = trunc i64 %fd to i32\n  %r = call i64 @recvmsg(i32 %f32, ptr %msg, i32 0)\n  %got_ok = icmp sge i64 %r, 0\n  %chk = and i1 %got_ok, %ofn\n  br i1 %chk, label %chk_cm, label %done\nchk_cm:\n  %rcl = load i64, ptr %mcl, align 8\n  %has_cm = icmp uge i64 %rcl, 20\n  br i1 %has_cm, label %chk_ty, label %done\nchk_ty:\n  %clv = getelementptr inbounds i8, ptr %cmsg, i64 8\n  %lv = load i32, ptr %clv, align 4\n  %cty = getelementptr inbounds i8, ptr %cmsg, i64 12\n  %ty = load i32, ptr %cty, align 4\n  %ok1 = icmp eq i32 %lv, 1\n  %ok2 = icmp eq i32 %ty, 1\n  %okc = and i1 %ok1, %ok2\n  br i1 %okc, label %save_fd, label %done\nsave_fd:\n  %cfd = getelementptr inbounds i8, ptr %cmsg, i64 16\n  %rfd = load i32, ptr %cfd, align 4\n  store i32 %rfd, ptr %out_fd, align 4\n  br label %done\ndone:\n  ret i64 %r\n}\ndefine internal i64 @__air_memfd_create(ptr %name) nounwind {\nentry:\n  %r = call i32 @memfd_create(ptr %name, i32 1)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\ndefine internal i64 @__air_ftruncate(i64 %fd, i64 %sz) nounwind {\nentry:\n  %f32 = trunc i64 %fd to i32\n  %r = call i32 @ftruncate(i32 %f32, i64 %sz)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\ndefine internal ptr @__air_mmap_fd(i64 %fd, i64 %sz, i64 %prot) nounwind {\nentry:\n  %badf = icmp slt i64 %fd, 0\n  %bads = icmp sle i64 %sz, 0\n  %bad = or i1 %badf, %bads\n  br i1 %bad, label %err, label %go\ngo:\n  %f32 = trunc i64 %fd to i32\n  %p32 = trunc i64 %prot to i32\n  %p = call ptr @mmap(ptr null, i64 %sz, i32 %p32, i32 1, i32 %f32, i64 0)\n  %mf = inttoptr i64 -1 to ptr\n  %is_mf = icmp eq ptr %p, %mf\n  %res = select i1 %is_mf, ptr null, ptr %p\n  ret ptr %res\nerr:\n  ret ptr null\n}\ndefine internal i64 @__air_munmap(ptr %p, i64 %sz) nounwind {\nentry:\n  %r = call i32 @munmap(ptr %p, i64 %sz)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\ndefine internal i64 @__air_poll_fds(ptr %fds, i64 %n, i64 %ms) nounwind {\nentry:\n  %ms32 = trunc i64 %ms to i32\n  %r = call i32 @poll(ptr %fds, i64 %n, i32 %ms32)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\ndefine internal i64 @__air_fd_close(i64 %fd) nounwind {\nentry:\n  %f32 = trunc i64 %fd to i32\n  %r = call i32 @close(i32 %f32)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\n"
     let %l_wl = ki5702
-    x^f6(%r0,%r1,%s_wl,%r2,%l_wl)
     let %s_os = ks"declare ptr @opendir(ptr) nounwind\ndeclare ptr @readdir(ptr) nounwind\ndeclare i32 @closedir(ptr) nounwind\ndeclare i32 @stat(ptr, ptr) nounwind\ndeclare i32 @mkdir(ptr, i32) nounwind\ndeclare i32 @remove(ptr) nounwind\ndeclare i32 @rename(ptr, ptr) nounwind\ndeclare i32 @usleep(i32) nounwind\ndeclare i64 @time(ptr) nounwind\ndeclare i32 @setsockopt(i32, i32, i32, ptr, i32) nounwind\ndeclare i32 @bind(i32, ptr, i32) nounwind\ndeclare i32 @listen(i32, i32) nounwind\ndeclare i32 @accept(i32, ptr, ptr) nounwind\ndeclare i32 @inet_addr(ptr) nounwind\ndeclare ptr @strcpy(ptr, ptr) nounwind\ndefine internal ptr @__air_dir_open(ptr %dir) nounwind {\nentry:\n  %dn = icmp eq ptr %dir, null\n  br i1 %dn, label %fail, label %go\ngo:\n  %dp = call ptr @opendir(ptr %dir)\n  %bad = icmp eq ptr %dp, null\n  br i1 %bad, label %fail, label %ok\nok:\n  %it = call ptr @malloc(i64 1040)\n  %in = icmp eq ptr %it, null\n  br i1 %in, label %oom, label %fill\noom:\n  call i32 @closedir(ptr %dp)\n  ret ptr null\nfill:\n  store ptr %dp, ptr %it\n  %pb = getelementptr inbounds i8, ptr %it, i64 8\n  %len = call i64 @strlen(ptr %dir)\n  %okl = icmp ult i64 %len, 1020\n  %cl = select i1 %okl, i64 %len, i64 1020\n  call void @llvm.memcpy.p0.p0.i64(ptr %pb, ptr %dir, i64 %cl, i1 false)\n  %zp = getelementptr inbounds i8, ptr %pb, i64 %cl\n  store i8 0, ptr %zp\n  ret ptr %it\nfail:\n  ret ptr null\n}\ndefine internal i64 @__air_dir_next(ptr %it, ptr %nb, ptr %mb) nounwind {\nentry:\n  %in = icmp eq ptr %it, null\n  br i1 %in, label %eof, label %loop\nloop:\n  %dp = load ptr, ptr %it\n  %ent = call ptr @readdir(ptr %dp)\n  %en = icmp eq ptr %ent, null\n  br i1 %en, label %eof, label %chk\nchk:\n  %tp = getelementptr inbounds i8, ptr %ent, i64 18\n  %dt = load i8, ptr %tp\n  %is_lnk = icmp eq i8 %dt, 10\n  br i1 %is_lnk, label %loop, label %dot\ndot:\n  %nm = getelementptr inbounds i8, ptr %ent, i64 19\n  %c0 = load i8, ptr %nm\n  %is_d0 = icmp eq i8 %c0, 46\n  br i1 %is_d0, label %d1, label %emit\nd1:\n  %p1 = getelementptr inbounds i8, ptr %nm, i64 1\n  %c1 = load i8, ptr %p1\n  %is_z1 = icmp eq i8 %c1, 0\n  br i1 %is_z1, label %loop, label %d2\nd2:\n  %is_d1 = icmp eq i8 %c1, 46\n  br i1 %is_d1, label %d3, label %emit\nd3:\n  %p2 = getelementptr inbounds i8, ptr %nm, i64 2\n  %c2 = load i8, ptr %p2\n  %is_z2 = icmp eq i8 %c2, 0\n  br i1 %is_z2, label %loop, label %emit\nemit:\n  %nm2 = getelementptr inbounds i8, ptr %ent, i64 19\n  call ptr @strcpy(ptr %nb, ptr %nm2)\n  %fp = alloca [2048 x i8], align 1\n  %dirp = getelementptr inbounds i8, ptr %it, i64 8\n  %dl = call i64 @strlen(ptr %dirp)\n  call void @llvm.memcpy.p0.p0.i64(ptr %fp, ptr %dirp, i64 %dl, i1 false)\n  %slp = getelementptr inbounds i8, ptr %fp, i64 %dl\n  store i8 47, ptr %slp\n  %dl1 = add i64 %dl, 1\n  %dstn = getelementptr inbounds i8, ptr %fp, i64 %dl1\n  %nl = call i64 @strlen(ptr %nm2)\n  %nl1 = add i64 %nl, 1\n  call void @llvm.memcpy.p0.p0.i64(ptr %dstn, ptr %nm2, i64 %nl1, i1 false)\n  %sr = call i64 @__air_stat(ptr %fp, ptr %mb)\n  %sbad = icmp ne i64 %sr, 0\n  br i1 %sbad, label %zero_meta, label %done\nzero_meta:\n  store i64 0, ptr %mb\n  %m1z = getelementptr inbounds i64, ptr %mb, i64 1\n  store i64 0, ptr %m1z\n  %m2z = getelementptr inbounds i64, ptr %mb, i64 2\n  store i64 0, ptr %m2z\n  br label %done\ndone:\n  ret i64 1\neof:\n  ret i64 0\n}\ndefine internal i64 @__air_dir_close(ptr %it) nounwind {\nentry:\n  %in = icmp eq ptr %it, null\n  br i1 %in, label %done, label %cl\ncl:\n  %dp = load ptr, ptr %it\n  call i32 @closedir(ptr %dp)\n  call void @free(ptr %it)\n  br label %done\ndone:\n  ret i64 0\n}\ndefine internal i64 @__air_stat(ptr %path, ptr %mb) nounwind {\nentry:\n  %st = alloca [144 x i8], align 8\n  %r = call i32 @stat(ptr %path, ptr %st)\n  %rok = icmp eq i32 %r, 0\n  br i1 %rok, label %fill, label %err\nfill:\n  %mp = getelementptr inbounds i8, ptr %st, i64 24\n  %mode = load i32, ptr %mp, align 4\n  %fmt = and i32 %mode, 61440\n  %isd = icmp eq i32 %fmt, 16384\n  %isd64 = zext i1 %isd to i64\n  store i64 %isd64, ptr %mb\n  %sp = getelementptr inbounds i8, ptr %st, i64 48\n  %sz = load i64, ptr %sp, align 8\n  %sz_f = select i1 %isd, i64 0, i64 %sz\n  %m1 = getelementptr inbounds i64, ptr %mb, i64 1\n  store i64 %sz_f, ptr %m1\n  %tp = getelementptr inbounds i8, ptr %st, i64 88\n  %mt = load i64, ptr %tp, align 8\n  %m2 = getelementptr inbounds i64, ptr %mb, i64 2\n  store i64 %mt, ptr %m2\n  ret i64 0\nerr:\n  ret i64 -1\n}\ndefine internal i64 @__air_mkdir(ptr %path) nounwind {\nentry:\n  %r = call i32 @mkdir(ptr %path, i32 493)\n  %ok = icmp eq i32 %r, 0\n  br i1 %ok, label %yes, label %err\nyes:\n  ret i64 0\nerr:\n  ret i64 -1\n}\ndefine internal i64 @__air_remove(ptr %path) nounwind {\nentry:\n  %r = call i32 @remove(ptr %path)\n  %ok = icmp eq i32 %r, 0\n  %res = select i1 %ok, i64 0, i64 -1\n  ret i64 %res\n}\ndefine internal i64 @__air_rename(ptr %old, ptr %new) nounwind {\nentry:\n  %r = call i32 @rename(ptr %old, ptr %new)\n  %ok = icmp eq i32 %r, 0\n  %res = select i1 %ok, i64 0, i64 -1\n  ret i64 %res\n}\ndefine internal i64 @__air_tcp_listen(ptr %host, i64 %port) nounwind {\nentry:\n  %fd = call i32 @socket(i32 2, i32 1, i32 6)\n  %fbad = icmp slt i32 %fd, 0\n  br i1 %fbad, label %err, label %opt\nopt:\n  %one = alloca i32, align 4\n  store i32 1, ptr %one\n  call i32 @setsockopt(i32 %fd, i32 1, i32 2, ptr %one, i32 4)\n  %sa = alloca [16 x i8], align 4\n  call void @llvm.memset.p0.i64(ptr %sa, i8 0, i64 16, i1 false)\n  store i16 2, ptr %sa, align 2\n  %p16 = trunc i64 %port to i16\n  %ph = lshr i16 %p16, 8\n  %pl = shl i16 %p16, 8\n  %pbe = or i16 %ph, %pl\n  %pp = getelementptr inbounds i8, ptr %sa, i64 2\n  store i16 %pbe, ptr %pp, align 2\n  %hn = icmp eq ptr %host, null\n  br i1 %hn, label %any, label %ia\nia:\n  %addr = call i32 @inet_addr(ptr %host)\n  br label %bd\nany:\n  br label %bd\nbd:\n  %av = phi i32 [ %addr, %ia ], [ 0, %any ]\n  %ap = getelementptr inbounds i8, ptr %sa, i64 4\n  store i32 %av, ptr %ap, align 4\n  %br = call i32 @bind(i32 %fd, ptr %sa, i32 16)\n  %bok = icmp eq i32 %br, 0\n  br i1 %bok, label %ls, label %cl\nls:\n  %lr = call i32 @listen(i32 %fd, i32 64)\n  %lok = icmp eq i32 %lr, 0\n  br i1 %lok, label %ok, label %cl\nok:\n  %fd64 = sext i32 %fd to i64\n  ret i64 %fd64\ncl:\n  call i32 @close(i32 %fd)\n  br label %err\nerr:\n  ret i64 -1\n}\ndefine internal i64 @__air_tcp_poll(i64 %fd, i64 %ms) nounwind {\nentry:\n  %pfd = alloca [8 x i8], align 4\n  %fd32 = trunc i64 %fd to i32\n  store i32 %fd32, ptr %pfd, align 4\n  %evp = getelementptr inbounds i8, ptr %pfd, i64 4\n  store i16 1, ptr %evp, align 2\n  %rvp = getelementptr inbounds i8, ptr %pfd, i64 6\n  store i16 0, ptr %rvp, align 2\n  %ms32 = trunc i64 %ms to i32\n  %r = call i32 @poll(ptr %pfd, i64 1, i32 %ms32)\n  %r64 = sext i32 %r to i64\n  ret i64 %r64\n}\ndefine internal i64 @__air_epoch_s() nounwind {\nentry:\n  %t = call i64 @time(ptr null)\n  ret i64 %t\n}\ndefine internal i64 @__air_shell_open(ptr %path, ptr %args) nounwind {\nentry:\n  ret i64 -1\n}\n"
     let %l_os = ki6833
+    let %wf_p = li%r1,%r3
+    let %wf_p_b = N%wf_p,%r2
+    T%wf_p_b?@b_skip_posix():@b_emit_posix()
+  blk @b_emit_posix
+    x^f6(%r0,%r1,%s_wl,%r2,%l_wl)
     x^f6(%r0,%r1,%s_os,%r2,%l_os)
+    J@b_skip_posix()
+  blk @b_skip_posix
     let %r36 = ks"declare ptr @fopen(ptr, ptr) nounwind\n"
     let %r37 = ki38
     x^f6(%r0,%r1,%r36,%r2,%r37)
@@ -4733,11 +4748,15 @@ fn ^f27 vpp
     x^f6(%r0,%r1,%r42,%r2,%r4)
     let %r43 = ks"declare i32 @system(ptr) nounwind\n"
     x^f6(%r0,%r1,%r43,%r2,%r4)
+    let %r46 = ks"define internal ptr @__air_argv_at(i64 %i) nounwind readonly {\nentry:\n  %ac = load i64, ptr @__air_argc\n  %ok = icmp ult i64 %i, %ac\n  br i1 %ok, label %v, label %n\nv:\n  %av = load ptr, ptr @__air_argv\n  %p = getelementptr inbounds ptr, ptr %av, i64 %i\n  %s = load ptr, ptr %p\n  ret ptr %s\nn:\n  ret ptr null\n}\n\n"
+    let %r47 = ki311
+    let %wf_rt = li%r1,%r3
+    let %wf_rt_b = N%wf_rt,%r2
+    T%wf_rt_b?@b_win_rt():@b_lnx_rt()
+  blk @b_lnx_rt
     let %r44 = ks"@stdout = external global ptr\n@stderr = external global ptr\n"
     let %r45 = ki60
     x^f6(%r0,%r1,%r44,%r2,%r45)
-    let %r46 = ks"define internal ptr @__air_argv_at(i64 %i) nounwind readonly {\nentry:\n  %ac = load i64, ptr @__air_argc\n  %ok = icmp ult i64 %i, %ac\n  br i1 %ok, label %v, label %n\nv:\n  %av = load ptr, ptr @__air_argv\n  %p = getelementptr inbounds ptr, ptr %av, i64 %i\n  %s = load ptr, ptr %p\n  ret ptr %s\nn:\n  ret ptr null\n}\n\n"
-    let %r47 = ki311
     x^f6(%r0,%r1,%r46,%r2,%r47)
     let %r48 = ks"declare ptr @popen(ptr, ptr) nounwind\n"
     let %r49 = ki38
@@ -4757,6 +4776,26 @@ fn ^f27 vpp
     let %r58 = ks"define internal i64 @__air_clock_ns() nounwind {\nentry:\n  %ts = alloca [16 x i8], align 8\n  call i32 @clock_gettime(i32 1, ptr %ts)\n  %sec = load i64, ptr %ts, align 8\n  %nsp = getelementptr inbounds i8, ptr %ts, i64 8\n  %nsec = load i64, ptr %nsp, align 8\n  %sn = mul i64 %sec, 1000000000\n  %ns = add i64 %sn, %nsec\n  ret i64 %ns\n}\n\n"
     let %r59 = ki334
     x^f6(%r0,%r1,%r58,%r2,%r59)
+    R
+  blk @b_win_rt
+    let %w_iob = ks"declare ptr @__acrt_iob_func(i32) nounwind\n"
+    let %w_iob_l = ki43
+    x^f6(%r0,%r1,%w_iob,%r2,%w_iob_l)
+    x^f6(%r0,%r1,%r46,%r2,%r47)
+    let %w_pop = ks"declare ptr @_popen(ptr, ptr) nounwind\n"
+    x^f6(%r0,%r1,%w_pop,%r2,%r3)
+    let %w_pcl = ks"declare i32 @_pclose(ptr) nounwind\n"
+    let %w_pcl_l = ki35
+    x^f6(%r0,%r1,%w_pcl,%r2,%w_pcl_l)
+    let %w_qpc = ks"declare i32 @QueryPerformanceCounter(ptr) nounwind\ndeclare i32 @QueryPerformanceFrequency(ptr) nounwind\n"
+    let %w_qpc_l = ki104
+    x^f6(%r0,%r1,%w_qpc,%r2,%w_qpc_l)
+    let %w_rb = ks"@.air_rb = private unnamed_addr constant [3 x i8] c\"rb\\00\"\n"
+    let %w_rb_l = ki59
+    x^f6(%r0,%r1,%w_rb,%r2,%w_rb_l)
+    let %w_clk = ks"define internal i64 @__air_clock_ns() nounwind {\nentry:\n  %cp = alloca i64\n  %fp = alloca i64\n  call i32 @QueryPerformanceCounter(ptr %cp)\n  call i32 @QueryPerformanceFrequency(ptr %fp)\n  %c = load i64, ptr %cp\n  %f = load i64, ptr %fp\n  %q = udiv i64 %c, %f\n  %r = urem i64 %c, %f\n  %a = mul i64 %q, 1000000000\n  %b = mul i64 %r, 1000000000\n  %d = udiv i64 %b, %f\n  %ns = add i64 %a, %d\n  ret i64 %ns\n}\n\n"
+    let %w_clk_l = ki405
+    x^f6(%r0,%r1,%w_clk,%r2,%w_clk_l)
     R
 
 fn ^f28 vpppp
@@ -5209,9 +5248,21 @@ fn ^f29 vpppppppppppppppp
     let %r131 = ks", i64 32)\n"
     let %r132 = ks", <4 x double> "
     let %r133 = ks", label %b"
+    let %s_w39 = ki39
+    let %wf_h = li%r1,%s_w39
+    let %wf_h_b = N%wf_h,%r16
+    T%wf_h_b?@b_win_hdr():@b_lnx_hdr()
+  blk @b_lnx_hdr
     let %r134 = ks"; air-selfhost-v0.5\ntarget datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ntarget triple = \"x86_64-pc-linux-gnu\"\n\n"
     let %r135 = ki161
     x^f6(%r15,%r1,%r134,%r16,%r135)
+    J@b_hdr_ok()
+  blk @b_win_hdr
+    let %w_hdr = ks"; air-selfhost-v0.5\ntarget datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ntarget triple = \"x86_64-w64-windows-gnu\"\n\n"
+    let %w_hdr_l = ki164
+    x^f6(%r15,%r1,%w_hdr,%r16,%w_hdr_l)
+    J@b_hdr_ok()
+  blk @b_hdr_ok
     let %r136 = li%r1,%r17
     let %r137 = N%r136,%r16
     T%r137?@b1():@b2()
@@ -8232,8 +8283,18 @@ fn ^f29 vpppppppppppppppp
   blk @b603
     x^f6(%r15,%r1,%r50,%r16,%r34)
     x^f12(%r15,%r1,%r342)
+    let %wf_39 = li%r1,%s_w39
+    let %wf_39_b = N%wf_39,%r16
+    T%wf_39_b?@b603_w():@b603_l()
+  blk @b603_l
     let %r938 = ks" = call ptr @popen(ptr  "
     x^f6(%r15,%r1,%r938,%r16,%r88)
+    J@b603_d()
+  blk @b603_w
+    let %w_r938 = ks" = call ptr @_popen(ptr "
+    x^f6(%r15,%r1,%w_r938,%r16,%r88)
+    J@b603_d()
+  blk @b603_d
     x^f12(%r15,%r1,%r789)
     let %r939 = ks", ptr @.air_rb)\n"
     x^f6(%r15,%r1,%r939,%r16,%r41)
@@ -8248,9 +8309,20 @@ fn ^f29 vpppppppppppppppp
     w%r1,%r39,%r943
     x^f6(%r15,%r1,%r78,%r16,%r26)
     x^f3(%r15,%r1,%r942)
+    let %wf_40 = li%r1,%s_w39
+    let %wf_40_b = N%wf_40,%r16
+    T%wf_40_b?@b605_w():@b605_l()
+  blk @b605_l
     let %r944 = ks" = call i32 @pclose(ptr  "
     let %r945 = ki25
     x^f6(%r15,%r1,%r944,%r16,%r945)
+    J@b605_d()
+  blk @b605_w
+    let %w_r944 = ks" = call i32 @_pclose(ptr "
+    let %w_r945 = ki25
+    x^f6(%r15,%r1,%w_r944,%r16,%w_r945)
+    J@b605_d()
+  blk @b605_d
     x^f12(%r15,%r1,%r789)
     x^f6(%r15,%r1,%r109,%r16,%r26)
     x^f12(%r15,%r1,%r342)
@@ -8267,8 +8339,19 @@ fn ^f29 vpppppppppppppppp
     w%r1,%r39,%r948
     x^f6(%r15,%r1,%r78,%r16,%r26)
     x^f3(%r15,%r1,%r947)
+    let %wf_9 = li%r1,%s_w39
+    let %wf_9_b = N%wf_9,%r16
+    T%wf_9_b?@b607_w():@b607_l()
+  blk @b607_l
     let %r949 = ks" = load ptr, ptr @stdout\n             "
     x^f6(%r15,%r1,%r949,%r16,%r100)
+    J@b607_d()
+  blk @b607_w
+    let %w_r949 = ks" = call ptr @__acrt_iob_func(i32 1)\n"
+    let %w_r949_l = ki36
+    x^f6(%r15,%r1,%w_r949,%r16,%w_r949_l)
+    J@b607_d()
+  blk @b607_d
     x^f12(%r15,%r1,%r342)
     x^f6(%r15,%r1,%r112,%r16,%r88)
     x^f12(%r15,%r1,%r789)
@@ -8284,8 +8367,19 @@ fn ^f29 vpppppppppppppppp
     w%r1,%r39,%r951
     x^f6(%r15,%r1,%r78,%r16,%r26)
     x^f3(%r15,%r1,%r950)
+    let %wf_10 = li%r1,%s_w39
+    let %wf_10_b = N%wf_10,%r16
+    T%wf_10_b?@b608_w():@b608_l()
+  blk @b608_l
     let %r952 = ks" = load ptr, ptr @stderr\n             "
     x^f6(%r15,%r1,%r952,%r16,%r100)
+    J@b608_d()
+  blk @b608_w
+    let %w_r952 = ks" = call ptr @__acrt_iob_func(i32 2)\n"
+    let %w_r952_l = ki36
+    x^f6(%r15,%r1,%w_r952,%r16,%w_r952_l)
+    J@b608_d()
+  blk @b608_d
     x^f12(%r15,%r1,%r342)
     x^f6(%r15,%r1,%r112,%r16,%r88)
     x^f12(%r15,%r1,%r789)

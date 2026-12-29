@@ -9,6 +9,17 @@ An ultra-light, human-opaque, AI-native programming language — **self-hosted i
 - **Tiny native outputs:** `hello.exe` is **10.0 KB** via Clang `-O3` (**1.5 KB** via `--fast` zero-Clang PE32+ emitter).
 - **AI-native hints:** explicit `!` (`nsw`/`nuw`/`fast`) flags, `T+`/`T-` branch probability weights (`!prof`), bitwise/shift ops, and compact `E0x@offset` error codes.
 
+## Cross-platform note (Linux/Omarchy & Windows)
+
+The self-hosted compiler in [compiler/air.airs](../compiler/air.airs) / [compiler/air.air](../compiler/air.air) defaults to Linux (`x86_64-pc-linux-gnu`) so Omarchy's `bootstrap/air_stage0.ll.gz` fixed-point check remains byte-for-byte identical.
+
+On Windows x86-64, pass `--windows` to emit `x86_64-w64-windows-gnu` IR with UCRT runtime helpers (`@__acrt_iob_func`, `_popen`/`_pclose`, `QueryPerformanceCounter`/`QueryPerformanceFrequency`) and omit POSIX-only Wayland/socket/dir helper blocks:
+
+```powershell
+.\air.exe build --windows .\examples\hello.air -o .\hello.exe
+.\air.exe build --windows .\compiler\air.air -o .\build\bin\air_stage2.exe
+```
+
 ## Quick Start
 
 ```powershell
