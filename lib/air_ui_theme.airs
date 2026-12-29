@@ -1,0 +1,268 @@
+# lib/air_ui_theme.airs — Shared Radix Colors + Open Props + shadcn/ui + Tremor tokens
+# for pure-Air 2D Canvas apps (lib/air_canvas.airs).
+# Colors are exact Win32 COLORREF (0x00BBGGRR) equivalents of airweb/ui/air-ui.css.
+#
+# Theme index: 0 = light, 1 = dark.
+# Color slot IDs (passed to ^aui_color(theme, slot)):
+#   0  = bg            (window canvas)
+#   1  = surface       (card fill)
+#   2  = surface_2     (subtle row / hover / table header)
+#   3  = border        (1px hairline)
+#   4  = text          (primary)
+#   5  = text_muted    (secondary labels)
+#   6  = amber         (pending fg)
+#   7  = amber_bg      (pending pill bg)
+#   8  = blue          (received fg / primary accent)
+#   9  = blue_bg       (received pill bg)
+#   10 = violet        (scanned fg)
+#   11 = violet_bg     (scanned pill bg)
+#   12 = green         (filed fg)
+#   13 = green_bg      (filed pill bg)
+#   14 = red           (error fg)
+#   15 = red_bg        (error pill bg)
+
+fn ^aui_color i i i
+  blk @entry %dark:i %slot:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k5 = ki5
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k9 = ki9
+    let %k10 = ki10
+    let %k11 = ki11
+    let %k12 = ki12
+    let %k13 = ki13
+    let %k14 = ki14
+    let %d = N%dark, %k0
+    T%d ? @dark() : @light()
+  blk @light
+    let %e0 = E%slot, %k0
+    T%e0 ? @l0() : @lc1()
+  blk @l0
+    let %v = ki16645372
+    R%v
+  blk @lc1
+    let %e = E%slot, %k1
+    T%e ? @l1() : @lc2()
+  blk @l1
+    let %v = ki16777215
+    R%v
+  blk @lc2
+    let %e = E%slot, %k2
+    T%e ? @l2() : @lc3()
+  blk @l2
+    let %v = ki16315892
+    R%v
+  blk @lc3
+    let %e = E%slot, %k3
+    T%e ? @l3() : @lc4()
+  blk @l3
+    let %v = ki15525604
+    R%v
+  blk @lc4
+    let %e = E%slot, %k4
+    T%e ? @l4() : @lc5()
+  blk @l4
+    let %v = ki1577745
+    R%v
+  blk @lc5
+    let %e = E%slot, %k5
+    T%e ? @l5() : @lc6()
+  blk @l5
+    let %v = ki7365212
+    R%v
+  blk @lc6
+    let %e = E%slot, %k6
+    T%e ? @l6() : @lc7()
+  blk @l6
+    let %v = ki611252
+    R%v
+  blk @lc7
+    let %e = E%slot, %k7
+    T%e ? @l7() : @lc8()
+  blk @l7
+    let %v = ki13104126
+    R%v
+  blk @lc8
+    let %e = E%slot, %k8
+    T%e ? @l8() : @lc9()
+  blk @l8
+    let %v = ki14175773
+    R%v
+  blk @lc9
+    let %e = E%slot, %k9
+    T%e ? @l9() : @lc10()
+  blk @l9
+    let %v = ki16706267
+    R%v
+  blk @lc10
+    let %e = E%slot, %k10
+    T%e ? @l10() : @lc11()
+  blk @l10
+    let %v = ki14231661
+    R%v
+  blk @lc11
+    let %e = E%slot, %k11
+    T%e ? @l11() : @lc12()
+  blk @l11
+    let %v = ki16706029
+    R%v
+  blk @lc12
+    let %e = E%slot, %k12
+    T%e ? @l12() : @lc13()
+  blk @l12
+    let %v = ki4030485
+    R%v
+  blk @lc13
+    let %e = E%slot, %k13
+    T%e ? @l13() : @lc14()
+  blk @l13
+    let %v = ki15203548
+    R%v
+  blk @lc14
+    let %e = E%slot, %k14
+    T%e ? @l14() : @l15()
+  blk @l14
+    let %v = ki1842361
+    R%v
+  blk @l15
+    let %v = ki14869246
+    R%v
+  blk @dark
+    let %e0 = E%slot, %k0
+    T%e0 ? @d0() : @dc1()
+  blk @d0
+    let %v = ki1183003
+    R%v
+  blk @dc1
+    let %e = E%slot, %k1
+    T%e ? @d1() : @dc2()
+  blk @d1
+    let %v = ki1840402
+    R%v
+  blk @dc2
+    let %e = E%slot, %k2
+    T%e ? @d2() : @dc3()
+  blk @d2
+    let %v = ki2563353
+    R%v
+  blk @dc3
+    let %e = E%slot, %k3
+    T%e ? @d3() : @dc4()
+  blk @d3
+    let %v = ki3680805
+    R%v
+  blk @dc4
+    let %e = E%slot, %k4
+    T%e ? @d4() : @dc5()
+  blk @d4
+    let %v = ki16315891
+    R%v
+  blk @dc5
+    let %e = E%slot, %k5
+    T%e ? @d5() : @dc6()
+  blk @d5
+    let %v = ki11707290
+    R%v
+  blk @dc6
+    let %e = E%slot, %k6
+    T%e ? @d6() : @dc7()
+  blk @d6
+    let %v = ki2408443
+    R%v
+  blk @dc7
+    let %e = E%slot, %k7
+    T%e ? @d7() : @dc8()
+  blk @d7
+    let %v = ki663338
+    R%v
+  blk @dc8
+    let %e = E%slot, %k8
+    T%e ? @d8() : @dc9()
+  blk @d8
+    let %v = ki16426336
+    R%v
+  blk @dc9
+    let %e = E%slot, %k9
+    T%e ? @d9() : @dc10()
+  blk @d9
+    let %v = ki3809296
+    R%v
+  blk @dc10
+    let %e = E%slot, %k10
+    T%e ? @d10() : @dc11()
+  blk @d10
+    let %v = ki16419751
+    R%v
+  blk @dc11
+    let %e = E%slot, %k11
+    T%e ? @d11() : @dc12()
+  blk @d11
+    let %v = ki3544606
+    R%v
+  blk @dc12
+    let %e = E%slot, %k12
+    T%e ? @d12() : @dc13()
+  blk @d12
+    let %v = ki8445514
+    R%v
+  blk @dc13
+    let %e = E%slot, %k13
+    T%e ? @d13() : @dc14()
+  blk @d13
+    let %v = ki1582605
+    R%v
+  blk @dc14
+    let %e = E%slot, %k14
+    T%e ? @d14() : @d15()
+  blk @d14
+    let %v = ki7434744
+    R%v
+  blk @d15
+    let %v = ki1380909
+    R%v
+
+# Draw a hairline-bordered shadcn/ui card on Air 2D Canvas.
+fn ^aui_card v i i i i i i
+  blk @entry %hw:i %dark:i %x:i %y:i %w:i %h:i
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k12 = ki12
+    let %k14 = ki14
+    let %bd = c^aui_color(%dark, %k3)
+    let %sf = c^aui_color(%dark, %k1)
+    x^cv_rect(%hw, %x, %y, %w, %h, %k14, %bd)
+    let %ix = !a%x, %k1
+    let %iy = !a%y, %k1
+    let %iw = !s%w, %k2
+    let %ih = !s%h, %k2
+    x^cv_rect(%hw, %ix, %iy, %iw, %ih, %k12, %sf)
+    R
+
+# Draw a Tremor-style horizontal bar (track + rounded fill).
+fn ^aui_bar v i i i i i i i i
+  blk @entry %hw:i %dark:i %x:i %y:i %w:i %h:i %val:i %maxv:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k8 = ki8
+    let %tr = c^aui_color(%dark, %k2)
+    let %fg = c^aui_color(%dark, %k8)
+    x^cv_rect(%hw, %x, %y, %w, %h, %h, %tr)
+    let %ok = G%maxv, %k0
+    let %den = Q%ok, %maxv, %k1
+    let %f0 = !m%val, %w
+    let %fw = !d%f0, %den
+    let %has = G%fw, %k0
+    T%has ? @fill() : @dn()
+  blk @fill
+    x^cv_rect(%hw, %x, %y, %fw, %h, %h, %fg)
+    J@dn()
+  blk @dn
+    R
