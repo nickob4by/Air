@@ -1,0 +1,576 @@
+# lib/deflate.airs — Pure-Air RFC 1951 DEFLATE + RFC 1952 GZIP + zlib compressor
+# Zero C, zero external dependencies. Uses fixed Huffman codes (BTYPE=01) + LZ77.
+#
+# Public API:
+#   ^deflate_raw(src:p, slen:i, dst:p, dcap:i) -> i   (bytes written, or -1 on overflow)
+#   ^gzip_compress(src:p, slen:i, dst:p, dcap:i) -> i (RFC 1952 gzip bytes, or -1)
+#   ^zlib_compress(src:p, slen:i, dst:p, dcap:i) -> i (RFC 1950 zlib bytes, or -1)
+#
+# Bit writer state layout (ptr -> i64[5]):
+#   [0] dst_ptr
+#   [1] dst_cap
+#   [2] dst_pos   (bytes emitted)
+#   [3] bit_buf   (u64 LSB-first pending bits)
+#   [4] bit_cnt   (0..63)
+
+fn ^df_put_bits v p i i
+  blk @entry %bw:p %val:i %nbits:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k8 = ki8
+    let %m8 = ku255
+    let %val_u = Cu%val
+    let %buf = li%bw, %k3
+    let %buf_u = Cu%buf
+    let %cnt = li%bw, %k4
+    let %cnt_u = Cu%cnt
+    let %sh = S%val_u, %cnt_u
+    let %nbuf_u = O%buf_u, %sh
+    let %ncnt = !a%cnt, %nbits
+    J@flush(%nbuf_u, %ncnt)
+  blk @flush %b_u:u %c:i
+    let %has8 = G%c, %k8
+    let %eq8 = E%c, %k8
+    let %go = O%has8, %eq8
+    T+%go ? @emit() : @save()
+  blk @emit
+    let %dst = lp%bw, %k0
+    let %cap = li%bw, %k1
+    let %pos = li%bw, %k2
+    let %room = L%pos, %cap
+    T+%room ? @wr() : @skip_wr()
+  blk @wr
+    let %bu = A%b_u, %m8
+    let %bi = Ci%bu
+    p%dst, %pos, %bi
+    J@skip_wr()
+  blk @skip_wr
+    let %p1 = !a%pos, %k1
+    w%bw, %k2, %p1
+    let %k8u = ku8
+    let %nb_u = H%b_u, %k8u
+    let %nc = !s%c, %k8
+    J@flush(%nb_u, %nc)
+  blk @save
+    let %bi = Ci%b_u
+    w%bw, %k3, %bi
+    w%bw, %k4, %c
+    R
+
+# Emit nbits MSB-first (used for fixed Huffman codes).
+fn ^df_put_bits_rev v p i i
+  blk @entry %bw:p %code:i %nbits:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %ku1 = ku1
+    let %cu = Cu%code
+    J@lp(%k0, %cu, %ku1, %k0)
+  blk @lp %i:i %in_u:u %one:u %rev:i
+    let %lt = L%i, %nbits
+    T+%lt ? @step() : @done()
+  blk @step
+    let %rsh = S%rev, %k1
+    let %bit = A%in_u, %one
+    let %bi = Ci%bit
+    let %nr = O%rsh, %bi
+    let %nin = H%in_u, %one
+    let %i1 = !a%i, %k1
+    J@lp(%i1, %nin, %one, %nr)
+  blk @done
+    x^df_put_bits(%bw, %rev, %nbits)
+    R
+
+fn ^df_flush_bits v p
+  blk @entry %bw:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %m8 = ku255
+    let %cnt = li%bw, %k4
+    let %has = G%cnt, %k0
+    T%has ? @emit() : @done()
+  blk @emit
+    let %dst = lp%bw, %k0
+    let %cap = li%bw, %k1
+    let %pos = li%bw, %k2
+    let %room = L%pos, %cap
+    T+%room ? @wr() : @upd()
+  blk @wr
+    let %buf = li%bw, %k3
+    let %bu = Cu%buf
+    let %lb = A%bu, %m8
+    let %li = Ci%lb
+    p%dst, %pos, %li
+    J@upd()
+  blk @upd
+    let %p1 = !a%pos, %k1
+    w%bw, %k2, %p1
+    w%bw, %k3, %k0
+    w%bw, %k4, %k0
+    J@done()
+  blk @done
+    R
+
+# Emit fixed-Huffman literal/end symbol (0..287).
+fn ^df_emit_lit v p i
+  blk @entry %bw:p %sym:i
+    let %k143 = ki143
+    let %k255 = ki255
+    let %k279 = ki279
+    let %le143 = L%sym, %k143
+    let %eq143 = E%sym, %k143
+    let %r1 = O%le143, %eq143
+    T%r1 ? @s1() : @c2()
+  blk @s1
+    let %k48 = ki48
+    let %k8 = ki8
+    let %c = !a%sym, %k48
+    x^df_put_bits_rev(%bw, %c, %k8)
+    R
+  blk @c2
+    let %le255 = L%sym, %k255
+    let %eq255 = E%sym, %k255
+    let %r2 = O%le255, %eq255
+    T%r2 ? @s2() : @c3()
+  blk @s2
+    let %k144 = ki144
+    let %k400 = ki400
+    let %k9 = ki9
+    let %d = !s%sym, %k144
+    let %c = !a%d, %k400
+    x^df_put_bits_rev(%bw, %c, %k9)
+    R
+  blk @c3
+    let %le279 = L%sym, %k279
+    let %eq279 = E%sym, %k279
+    let %r3 = O%le279, %eq279
+    T%r3 ? @s3() : @s4()
+  blk @s3
+    let %k256 = ki256
+    let %k7 = ki7
+    let %c = !s%sym, %k256
+    x^df_put_bits_rev(%bw, %c, %k7)
+    R
+  blk @s4
+    let %k280 = ki280
+    let %k192 = ki192
+    let %k8 = ki8
+    let %d = !s%sym, %k280
+    let %c = !a%d, %k192
+    x^df_put_bits_rev(%bw, %c, %k8)
+    R
+
+# Emit fixed-Huffman LZ77 (length 3..258, distance 1..32768).
+fn ^df_emit_match v p i i
+  blk @entry %bw:p %mlen:i %dist:i
+    let %_c0 = ki0
+    let %_c3 = ki3
+    let %_c1 = ki1
+    let %_c4 = ki4
+    let %_c2 = ki2
+    let %_c5 = ki5
+    let %_c6 = ki6
+    let %_c7 = ki7
+    let %_c8 = ki8
+    let %_c9 = ki9
+    let %_c10 = ki10
+    let %_c11 = ki11
+    let %_c13 = ki13
+    let %_c15 = ki15
+    let %_c17 = ki17
+    let %_c12 = ki12
+    let %_c19 = ki19
+    let %_c23 = ki23
+    let %_c14 = ki14
+    let %_c27 = ki27
+    let %_c31 = ki31
+    let %_c16 = ki16
+    let %_c35 = ki35
+    let %_c43 = ki43
+    let %_c18 = ki18
+    let %_c51 = ki51
+    let %_c59 = ki59
+    let %_c20 = ki20
+    let %_c67 = ki67
+    let %_c21 = ki21
+    let %_c83 = ki83
+    let %_c22 = ki22
+    let %_c99 = ki99
+    let %_c115 = ki115
+    let %_c24 = ki24
+    let %_c131 = ki131
+    let %_c25 = ki25
+    let %_c163 = ki163
+    let %_c26 = ki26
+    let %_c195 = ki195
+    let %_c227 = ki227
+    let %_c33 = ki33
+    let %_c49 = ki49
+    let %_c65 = ki65
+    let %_c97 = ki97
+    let %_c129 = ki129
+    let %_c193 = ki193
+    let %_c257 = ki257
+    let %_c385 = ki385
+    let %_c513 = ki513
+    let %_c769 = ki769
+    let %_c1025 = ki1025
+    let %_c1537 = ki1537
+    let %_c2049 = ki2049
+    let %_c3073 = ki3073
+    let %_c4097 = ki4097
+    let %_c6145 = ki6145
+    let %_c8193 = ki8193
+    let %_c12289 = ki12289
+    let %_c28 = ki28
+    let %_c16385 = ki16385
+    let %_c29 = ki29
+    let %_c24577 = ki24577
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k5 = ki5
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k10 = ki10
+    let %k258 = ki258
+    let %is258 = E%mlen, %k258
+    T%is258 ? @l258() : @l_tbl()
+  blk @l258
+    let %k285 = ki285
+    x^df_emit_lit(%bw, %k285)
+    J@dist()
+  blk @l_tbl
+    # Length base table for codes 257..284 (28 entries, step-computed via table)
+    let %k224 = ki224
+    let %lt = Y0(%k224)
+    w%lt, %_c0, %_c3
+    w%lt, %_c1, %_c4
+    w%lt, %_c2, %_c5
+    w%lt, %_c3, %_c6
+    w%lt, %_c4, %_c7
+    w%lt, %_c5, %_c8
+    w%lt, %_c6, %_c9
+    w%lt, %_c7, %_c10
+    w%lt, %_c8, %_c11
+    w%lt, %_c9, %_c13
+    w%lt, %_c10, %_c15
+    w%lt, %_c11, %_c17
+    w%lt, %_c12, %_c19
+    w%lt, %_c13, %_c23
+    w%lt, %_c14, %_c27
+    w%lt, %_c15, %_c31
+    w%lt, %_c16, %_c35
+    w%lt, %_c17, %_c43
+    w%lt, %_c18, %_c51
+    w%lt, %_c19, %_c59
+    w%lt, %_c20, %_c67
+    w%lt, %_c21, %_c83
+    w%lt, %_c22, %_c99
+    w%lt, %_c23, %_c115
+    w%lt, %_c24, %_c131
+    w%lt, %_c25, %_c163
+    w%lt, %_c26, %_c195
+    w%lt, %_c27, %_c227
+    J@llp(%k0)
+  blk @llp %li:i
+    let %k27 = ki27
+    let %eq = E%li, %k27
+    T%eq ? @lhit(%li) : @lchk()
+  blk @lchk
+    let %ni = !a%li, %k1
+    let %nb = li%lt, %ni
+    let %ltb = L%mlen, %nb
+    T%ltb ? @lhit(%li) : @llp(%ni)
+  blk @lhit %idx:i
+    let %base = li%lt, %idx
+    Y8(%lt)
+    let %k257 = ki257
+    let %sym = !a%idx, %k257
+    x^df_emit_lit(%bw, %sym)
+    let %lt8 = L%idx, %k8
+    T%lt8 ? @dist() : @lextra()
+  blk @lextra
+    let %d8 = !s%idx, %k4
+    let %eb = !d%d8, %k4
+    let %ev = !s%mlen, %base
+    x^df_put_bits(%bw, %ev, %eb)
+    J@dist()
+  blk @dist
+    # Distance base table (30 entries)
+    let %k240 = ki240
+    let %dt = Y0(%k240)
+    w%dt, %_c0, %_c1
+    w%dt, %_c1, %_c2
+    w%dt, %_c2, %_c3
+    w%dt, %_c3, %_c4
+    w%dt, %_c4, %_c5
+    w%dt, %_c5, %_c7
+    w%dt, %_c6, %_c9
+    w%dt, %_c7, %_c13
+    w%dt, %_c8, %_c17
+    w%dt, %_c9, %_c25
+    w%dt, %_c10, %_c33
+    w%dt, %_c11, %_c49
+    w%dt, %_c12, %_c65
+    w%dt, %_c13, %_c97
+    w%dt, %_c14, %_c129
+    w%dt, %_c15, %_c193
+    w%dt, %_c16, %_c257
+    w%dt, %_c17, %_c385
+    w%dt, %_c18, %_c513
+    w%dt, %_c19, %_c769
+    w%dt, %_c20, %_c1025
+    w%dt, %_c21, %_c1537
+    w%dt, %_c22, %_c2049
+    w%dt, %_c23, %_c3073
+    w%dt, %_c24, %_c4097
+    w%dt, %_c25, %_c6145
+    w%dt, %_c26, %_c8193
+    w%dt, %_c27, %_c12289
+    w%dt, %_c28, %_c16385
+    w%dt, %_c29, %_c24577
+    J@dlp(%k0)
+  blk @dlp %di:i
+    let %k29 = ki29
+    let %eq = E%di, %k29
+    T%eq ? @dhit(%di) : @dchk()
+  blk @dchk
+    let %ni = !a%di, %k1
+    let %nb = li%dt, %ni
+    let %ltb = L%dist, %nb
+    T%ltb ? @dhit(%di) : @dlp(%ni)
+  blk @dhit %didx:i
+    let %dbase = li%dt, %didx
+    Y8(%dt)
+    x^df_put_bits_rev(%bw, %didx, %k5)
+    let %lt4 = L%didx, %k4
+    T%lt4 ? @done() : @dextra()
+  blk @dextra
+    let %d2 = !s%didx, %k2
+    let %eb = !d%d2, %k2
+    let %ev = !s%dist, %dbase
+    x^df_put_bits(%bw, %ev, %eb)
+    J@done()
+  blk @done
+    R
+
+# Compress src[0..slen) to raw RFC 1951 DEFLATE (fixed Huffman + LZ77).
+fn ^deflate_raw i p i p i
+  blk @entry %src:p %slen:i %dst:p %dcap:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k40 = ki40
+    let %k256 = ki256
+    let %k258 = ki258
+    let %k32768 = ki32768
+    let %htsz = ki65536
+    let %bw = Y11(%k40)
+    w%bw, %k0, %dst
+    w%bw, %k1, %dcap
+    # BFINAL=1, BTYPE=01 (fixed Huffman) -> 3 bits = 0b011 = 3
+    x^df_put_bits(%bw, %k3, %k3)
+    # 8192-slot hash table (storing pos + 1, 0 = empty)
+    let %ht = Y11(%htsz)
+    let %hmask = ki8191
+    J@lp(%k0)
+  blk @lp %pos:i
+    let %lt = L%pos, %slen
+    T+%lt ? @chk3() : @end_blk()
+  blk @chk3
+    let %rem = !s%slen, %pos
+    let %has3 = G%rem, %k2
+    T+%has3 ? @hash_it() : @emit_lit_one()
+  blk @hash_it
+    let %b0 = g%src, %pos
+    let %p1 = !a%pos, %k1
+    let %b1 = g%src, %p1
+    let %p2 = !a%pos, %k2
+    let %b2 = g%src, %p2
+    let %k5 = ki5
+    let %k10 = ki10
+    let %s1 = S%b1, %k5
+    let %s2 = S%b2, %k10
+    let %x1 = X%b0, %s1
+    let %x2 = X%x1, %s2
+    let %hv = A%x2, %hmask
+    let %prev1 = li%ht, %hv
+    let %np1 = !a%pos, %k1
+    w%ht, %hv, %np1
+    let %has_prev = G%prev1, %k0
+    T%has_prev ? @chk_dist() : @emit_lit_one()
+  blk @chk_dist
+    let %prev = !s%prev1, %k1
+    let %dist = !s%pos, %prev
+    let %ok_d1 = G%dist, %k0
+    let %ok_d2 = L%dist, %k32768
+    let %eq_d2 = E%dist, %k32768
+    let %ok_dh = O%ok_d2, %eq_d2
+    let %ok_d = A%ok_d1, %ok_dh
+    T%ok_d ? @match_len() : @emit_lit_one()
+  blk @match_len
+    let %max_m0 = L%rem, %k258
+    let %max_m = Q%max_m0, %rem, %k258
+    J@mlp(%k0)
+  blk @mlp %ml:i
+    let %lt = L%ml, %max_m
+    T+%lt ? @mcmp() : @ml_done()
+  blk @mcmp
+    let %i1 = !a%prev, %ml
+    let %i2 = !a%pos, %ml
+    let %c1 = g%src, %i1
+    let %c2 = g%src, %i2
+    let %eq = E%c1, %c2
+    T%eq ? @madv() : @ml_done()
+  blk @madv
+    let %ml1 = !a%ml, %k1
+    J@mlp(%ml1)
+  blk @ml_done
+    let %ge3 = G%ml, %k2
+    T%ge3 ? @emit_m() : @emit_lit_one()
+  blk @emit_m
+    x^df_emit_match(%bw, %ml, %dist)
+    let %pn = !a%pos, %ml
+    J@lp(%pn)
+  blk @emit_lit_one
+    let %lit = g%src, %pos
+    x^df_emit_lit(%bw, %lit)
+    let %pn = !a%pos, %k1
+    J@lp(%pn)
+  blk @end_blk
+    x^df_emit_lit(%bw, %k256)
+    x^df_flush_bits(%bw)
+    let %out_len = li%bw, %k2
+    Y8(%ht)
+    Y8(%bw)
+    let %over = G%out_len, %dcap
+    T-%over ? @ovf() : @ok()
+  blk @ovf
+    let %km1 = ki-1
+    R%km1
+  blk @ok
+    R%out_len
+
+# Build 256-entry IEEE CRC32 lookup table (1024 B).
+fn ^df_crc32 i p i
+  blk @entry %buf:p %len:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k4 = ki4
+    let %k8 = ki8
+    let %k256 = ki256
+    let %k1024 = ki1024
+    let %ku0 = ku0
+    let %ku1 = ku1
+    let %k8u = ku8
+    let %m8 = ku255
+    let %poly = ku3988292384
+    let %mask = ku4294967295
+    let %tab = Y0(%k1024)
+    J@tlp(%k0)
+  blk @tlp %i:i
+    let %lt = L%i, %k256
+    T+%lt ? @tb_init() : @cp_init()
+  blk @tb_init
+    let %iu = Cu%i
+    J@tbit(%k0, %iu)
+  blk @tbit %j:i %c:u
+    let %lt = L%j, %k8
+    T+%lt ? @tbs() : @tstore()
+  blk @tbs
+    let %lsb = A%c, %ku1
+    let %sh = H%c, %ku1
+    let %is1 = N%lsb, %ku0
+    let %xp = X%sh, %poly
+    let %nc = Q%is1, %xp, %sh
+    let %j1 = !a%j, %k1
+    J@tbit(%j1, %nc)
+  blk @tstore
+    let %off = !m%i, %k4
+    let %ci = Ci%c
+    Y27(%tab, %off, %ci)
+    let %i1 = !a%i, %k1
+    J@tlp(%i1)
+  blk @cp_init
+    J@lp(%k0, %mask)
+  blk @lp %i:i %crc:u
+    let %lt = L%i, %len
+    T+%lt ? @step() : @done()
+  blk @step
+    let %b = g%buf, %i
+    let %bu = Cu%b
+    let %x0 = X%crc, %bu
+    let %idx_u = A%x0, %m8
+    let %idx = Ci%idx_u
+    let %off = !m%idx, %k4
+    let %tv = Y25(%tab, %off)
+    let %sh = H%crc, %k8u
+    let %nc = X%sh, %tv
+    let %i1 = !a%i, %k1
+    J@lp(%i1, %nc)
+  blk @done
+    Y8(%tab)
+    let %res_u = X%crc, %mask
+    let %res = Ci%res_u
+    R%res
+
+# RFC 1952 gzip compress (decodable by browsers, gzip, Python gzip.decompress).
+fn ^gzip_compress i p i p i
+  blk @entry %src:p %slen:i %dst:p %dcap:i
+    let %_c0 = ki0
+    let %_c31 = ki31
+    let %_c1 = ki1
+    let %_c139 = ki139
+    let %_c2 = ki2
+    let %_c8 = ki8
+    let %_c3 = ki3
+    let %_c4 = ki4
+    let %_c5 = ki5
+    let %_c6 = ki6
+    let %_c7 = ki7
+    let %_c9 = ki9
+    let %_c255 = ki255
+    let %k0 = ki0
+    let %k4 = ki4
+    let %k8 = ki8
+    let %k10 = ki10
+    let %k18 = ki18
+    let %ok_c = G%dcap, %k18
+    T+%ok_c ? @hdr() : @err()
+  blk @hdr
+    p%dst, %_c0, %_c31
+    p%dst, %_c1, %_c139
+    p%dst, %_c2, %_c8
+    p%dst, %_c3, %_c0
+    p%dst, %_c4, %_c0
+    p%dst, %_c5, %_c0
+    p%dst, %_c6, %_c0
+    p%dst, %_c7, %_c0
+    p%dst, %_c8, %_c0
+    p%dst, %_c9, %_c255
+    let %dp = z%dst, %k10
+    let %dc = !s%dcap, %k18
+    let %dl = c^deflate_raw(%src, %slen, %dp, %dc)
+    let %bad = L%dl, %k0
+    T-%bad ? @err() : @trl()
+  blk @trl
+    let %crc = c^df_crc32(%src, %slen)
+    let %tp = !a%k10, %dl
+    Y27(%dst, %tp, %crc)
+    let %sp = !a%tp, %k4
+    Y27(%dst, %sp, %slen)
+    let %tot = !a%sp, %k4
+    R%tot
+  blk @err
+    let %km1 = ki-1
+    R%km1
