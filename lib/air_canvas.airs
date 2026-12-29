@@ -1,0 +1,59 @@
+# lib/air_canvas.airs — Reusable pure-Air 2D Canvas UI toolkit helpers
+# Requires: Air compiler with Win32 2D Canvas opcodes (Y94, Y96, Y102-Y106).
+# Colors are Win32 COLORREF (0x00BBGGRR).
+
+fn ^cv_rect v i i i i i i i
+  blk @entry %hw:i %x:i %y:i %w:i %h:i %r:i %bgr:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k5 = ki5
+    let %k48 = ki48
+    let %sp = Y11(%k48)
+    w%sp, %k0, %x
+    w%sp, %k1, %y
+    w%sp, %k2, %w
+    w%sp, %k3, %h
+    w%sp, %k4, %r
+    w%sp, %k5, %bgr
+    Y103(%hw, %sp)
+    Y8(%sp)
+    R
+
+fn ^cv_text v i i i i i i p
+  blk @entry %hw:i %x:i %y:i %px:i %bgr:i %wt:i %txt:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k40 = ki40
+    let %sp = Y11(%k40)
+    w%sp, %k0, %x
+    w%sp, %k1, %y
+    w%sp, %k2, %px
+    w%sp, %k3, %bgr
+    w%sp, %k4, %wt
+    Y104(%hw, %sp, %txt)
+    Y8(%sp)
+    R
+
+fn ^cv_card v i i i i i i
+  blk @entry %hw:i %x:i %y:i %w:i %h:i %bgr:i
+    let %r = ki14
+    x^cv_rect(%hw, %x, %y, %w, %h, %r, %bgr)
+    R
+
+fn ^cv_pill v i i i i i i i p
+  blk @entry %hw:i %x:i %y:i %w:i %h:i %bg:i %fg:i %lbl:p
+    let %k12 = ki12
+    let %k4 = ki4
+    let %k13 = ki13
+    let %k600 = ki600
+    x^cv_rect(%hw, %x, %y, %w, %h, %h, %bg)
+    let %tx = !a%x, %k12
+    let %ty = !a%y, %k4
+    x^cv_text(%hw, %tx, %ty, %k13, %fg, %k600, %lbl)
+    R
