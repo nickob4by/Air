@@ -1,0 +1,799 @@
+# lib/regex.airs — Compact pure-Air regex matcher (zero deps, zero malloc)
+# Supports:
+#   - literals, '.' (any non-LF), '^' / '$' anchors
+#   - escapes: \d \D \w \W \s \S and \<char>
+#   - character classes: [abc], [a-z], [^...]
+#   - quantifiers: * + ? {n} {n,m} {n,}
+#   - top-level alternation: a|b
+#   - grouping: (...)
+#   - flags bit 0 (1): ASCII case-insensitive (matches re.IGNORECASE)
+#
+# Public API:
+#   ^re_search(pat, plen, text, tlen, out_start, out_end, flags) -> i (1=hit, 0=miss)
+#   ^re_match_at(pat, plen, text, tlen, pos, out_end, flags) -> i (1=hit, 0=miss)
+#   (out_start and out_end are ptr to i64[1])
+
+fn ^re_to_lower i i
+  blk @entry %c:i
+    let %k65 = ki65
+    let %k90 = ki90
+    let %k32 = ki32
+    let %g = G%c, %k65
+    let %ge = E%c, %k65
+    let %lo = O%g, %ge
+    let %l = L%c, %k90
+    let %le = E%c, %k90
+    let %hi = O%l, %le
+    let %up = A%lo, %hi
+    let %lc = !a%c, %k32
+    let %r = Q%up, %lc, %c
+    R%r
+
+fn ^re_is_digit i i
+  blk @entry %c:i
+    let %k48 = ki48
+    let %k57 = ki57
+    let %g = G%c, %k48
+    let %ge = E%c, %k48
+    let %lo = O%g, %ge
+    let %l = L%c, %k57
+    let %le = E%c, %k57
+    let %hi = O%l, %le
+    let %ok = A%lo, %hi
+    let %r = Ci%ok
+    R%r
+
+fn ^re_is_word i i
+  blk @entry %c:i
+    let %k0 = ki0
+    let %d = c^re_is_digit(%c)
+    let %db = N%d, %k0
+    T%db ? @yes() : @chk_a()
+  blk @chk_a
+    let %lc = c^re_to_lower(%c)
+    let %k97 = ki97
+    let %k122 = ki122
+    let %k95 = ki95
+    let %g = G%lc, %k97
+    let %ge = E%lc, %k97
+    let %lo = O%g, %ge
+    let %l = L%lc, %k122
+    let %le = E%lc, %k122
+    let %hi = O%l, %le
+    let %ia = A%lo, %hi
+    let %iu = E%c, %k95
+    let %ok = O%ia, %iu
+    let %r = Ci%ok
+    R%r
+  blk @yes
+    let %k1 = ki1
+    R%k1
+
+fn ^re_is_space i i
+  blk @entry %c:i
+    let %k32 = ki32
+    let %k9 = ki9
+    let %k10 = ki10
+    let %k13 = ki13
+    let %k11 = ki11
+    let %k12 = ki12
+    let %e1 = E%c, %k32
+    let %e2 = E%c, %k9
+    let %e3 = E%c, %k10
+    let %e4 = E%c, %k13
+    let %e5 = E%c, %k11
+    let %e6 = E%c, %k12
+    let %a = O%e1, %e2
+    let %b = O%e3, %e4
+    let %d = O%e5, %e6
+    let %ab = O%a, %b
+    let %ok = O%ab, %d
+    let %r = Ci%ok
+    R%r
+
+fn ^re_char_eq i i i i
+  blk @entry %a:i %b:i %flags:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %ci = A%flags, %k1
+    let %ic = N%ci, %k0
+    T%ic ? @nocase() : @exact()
+  blk @nocase
+    let %la = c^re_to_lower(%a)
+    let %lb = c^re_to_lower(%b)
+    let %eq = E%la, %lb
+    let %r = Ci%eq
+    R%r
+  blk @exact
+    let %eq = E%a, %b
+    let %r = Ci%eq
+    R%r
+
+# Parse non-negative int at pat[pos..plen); writes new pos to out_pos[0].
+fn ^re_parse_int i p i i p
+  blk @entry %pat:p %plen:i %pos:i %out_pos:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k10 = ki10
+    let %k48 = ki48
+    J@lp(%pos, %k0)
+  blk @lp %p:i %acc:i
+    let %lt = L%p, %plen
+    T%lt ? @chk() : @done()
+  blk @chk
+    let %ch = g%pat, %p
+    let %d = c^re_is_digit(%ch)
+    let %db = N%d, %k0
+    T%db ? @acc_it() : @done()
+  blk @acc_it
+    let %dv = !s%ch, %k48
+    let %m = !m%acc, %k10
+    let %an = !a%m, %dv
+    let %pn = !a%p, %k1
+    J@lp(%pn, %an)
+  blk @done
+    w%out_pos, %k0, %p
+    R%acc
+
+# Find matching ')' for '(' at pos, skipping escapes and [...].
+# Returns index of ')' or -1 if unmatched.
+fn ^re_find_rparen i p i i
+  blk @entry %pat:p %plen:i %pos:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k40 = ki40
+    let %k41 = ki41
+    let %k91 = ki91
+    let %k92 = ki92
+    let %k93 = ki93
+    let %st = !a%pos, %k1
+    J@lp(%st, %k1, %k0)
+  blk @lp %p:i %depth:i %incl:i
+    let %lt = L%p, %plen
+    T%lt ? @step() : @bad()
+  blk @step
+    let %ch = g%pat, %p
+    let %es = E%ch, %k92
+    T%es ? @skip2() : @chk_cl()
+  blk @skip2
+    let %k2 = ki2
+    let %pn = !a%p, %k2
+    J@lp(%pn, %depth, %incl)
+  blk @chk_cl
+    let %ic = N%incl, %k0
+    T%ic ? @in_cl() : @out_cl()
+  blk @in_cl
+    let %ec = E%ch, %k93
+    let %pn = !a%p, %k1
+    let %ni = Q%ec, %k0, %k1
+    J@lp(%pn, %depth, %ni)
+  blk @out_cl
+    let %o1 = E%ch, %k91
+    T%o1 ? @enter_cl() : @chk_p()
+  blk @enter_cl
+    let %pn = !a%p, %k1
+    J@lp(%pn, %depth, %k1)
+  blk @chk_p
+    let %lp_c = E%ch, %k40
+    T%lp_c ? @inc_d() : @chk_rp()
+  blk @inc_d
+    let %pn = !a%p, %k1
+    let %dn = !a%depth, %k1
+    J@lp(%pn, %dn, %k0)
+  blk @chk_rp
+    let %rp_c = E%ch, %k41
+    T%rp_c ? @dec_d() : @adv()
+  blk @dec_d
+    let %dn = !s%depth, %k1
+    let %z = E%dn, %k0
+    T%z ? @found() : @dec_go()
+  blk @dec_go
+    let %pn = !a%p, %k1
+    J@lp(%pn, %dn, %k0)
+  blk @adv
+    let %pn = !a%p, %k1
+    J@lp(%pn, %depth, %k0)
+  blk @found
+    R%p
+  blk @bad
+    let %km1 = ki-1
+    R%km1
+
+# Match character class [...] starting at pat[pp] ('[').
+# Returns 1 if ch matches, 0 otherwise. Writes index after ']' to out_next[0].
+fn ^re_match_class i p i i i i p
+  blk @entry %pat:p %plen:i %pp:i %ch:i %flags:i %out_next:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k45 = ki45
+    let %k92 = ki92
+    let %k93 = ki93
+    let %k94 = ki94
+    let %p1 = !a%pp, %k1
+    let %lt0 = L%p1, %plen
+    T%lt0 ? @chk_neg() : @bad()
+  blk @chk_neg
+    let %c0 = g%pat, %p1
+    let %is_n = E%c0, %k94
+    let %neg = Ci%is_n
+    let %ps = Q%is_n, %k1, %k0
+    let %start = !a%p1, %ps
+    J@lp(%start, %k0, %k1)
+  blk @lp %p:i %hit:i %first:i
+    let %lt = L%p, %plen
+    T%lt ? @step() : @bad()
+  blk @step
+    let %c = g%pat, %p
+    let %nf = E%first, %k0
+    let %er = E%c, %k93
+    let %end_c = A%nf, %er
+    T%end_c ? @done() : @item()
+  blk @item
+    let %is_bs = E%c, %k92
+    T%is_bs ? @esc() : @lit()
+  blk @esc
+    let %p2 = !a%p, %k1
+    let %lt2 = L%p2, %plen
+    T%lt2 ? @esc_go() : @bad()
+  blk @esc_go
+    let %ec = g%pat, %p2
+    let %em = c^re_match_escape(%ec, %ch, %flags)
+    let %nh = O%hit, %em
+    let %nhi = Ci%nh
+    let %pn = !a%p2, %k1
+    let %nh_b = N%em, %k0
+    let %hit_b = N%hit, %k0
+    let %u = O%hit_b, %nh_b
+    let %ui = Ci%u
+    J@lp(%pn, %ui, %k0)
+  blk @lit
+    # Check range c-hi
+    let %p_dash = !a%p, %k1
+    J@lit_go()
+  blk @lit_go
+    let %k2 = ki2
+    let %p2 = !a%p, %k2
+    let %has_r = L%p2, %plen
+    T%has_r ? @chk_dash() : @single()
+  blk @chk_dash
+    let %dc = g%pat, %p_dash
+    let %isd = E%dc, %k45
+    let %hc = g%pat, %p2
+    let %nhc = N%hc, %k93
+    let %isr = A%isd, %nhc
+    T%isr ? @range() : @single()
+  blk @range
+    let %ci = A%flags, %k1
+    let %ic = N%ci, %k0
+    T%ic ? @rng_ic() : @rng_cs()
+  blk @rng_ic
+    let %cl = c^re_to_lower(%ch)
+    let %al = c^re_to_lower(%c)
+    let %bl = c^re_to_lower(%hc)
+    let %g = G%cl, %al
+    let %ge = E%cl, %al
+    let %lo = O%g, %ge
+    let %l = L%cl, %bl
+    let %le = E%cl, %bl
+    let %hi = O%l, %le
+    let %in = A%lo, %hi
+    let %hb = N%hit, %k0
+    let %u = O%hb, %in
+    let %ui = Ci%u
+    let %pn = !a%p2, %k1
+    J@lp(%pn, %ui, %k0)
+  blk @rng_cs
+    let %g = G%ch, %c
+    let %ge = E%ch, %c
+    let %lo = O%g, %ge
+    let %l = L%ch, %hc
+    let %le = E%ch, %hc
+    let %hi = O%l, %le
+    let %in = A%lo, %hi
+    let %hb = N%hit, %k0
+    let %u = O%hb, %in
+    let %ui = Ci%u
+    let %pn = !a%p2, %k1
+    J@lp(%pn, %ui, %k0)
+  blk @single
+    let %eq = c^re_char_eq(%c, %ch, %flags)
+    let %eb = N%eq, %k0
+    let %hb = N%hit, %k0
+    let %u = O%hb, %eb
+    let %ui = Ci%u
+    let %pn = !a%p, %k1
+    J@lp(%pn, %ui, %k0)
+  blk @done
+    let %pn = !a%p, %k1
+    w%out_next, %k0, %pn
+    let %nb = N%neg, %k0
+    let %hb = N%hit, %k0
+    let %not_h = E%hit, %k0
+    let %res2 = Q%nb, %not_h, %hb
+    let %ri = Ci%res2
+    R%ri
+  blk @bad
+    let %pn = !a%pp, %k1
+    w%out_next, %k0, %pn
+    R%k0
+
+# Match escaped atom \ec against ch.
+fn ^re_match_escape i i i i
+  blk @entry %ec:i %ch:i %flags:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %kd = ki100
+    let %kD = ki68
+    let %kw = ki119
+    let %kW = ki87
+    let %ks = ki115
+    let %kS = ki83
+    let %ed = E%ec, %kd
+    T%ed ? @m_d() : @c2()
+  blk @m_d
+    let %r = c^re_is_digit(%ch)
+    R%r
+  blk @c2
+    let %eD = E%ec, %kD
+    T%eD ? @m_D() : @c3()
+  blk @m_D
+    let %r = c^re_is_digit(%ch)
+    let %z = E%r, %k0
+    let %ri = Ci%z
+    R%ri
+  blk @c3
+    let %ew = E%ec, %kw
+    T%ew ? @m_w() : @c4()
+  blk @m_w
+    let %r = c^re_is_word(%ch)
+    R%r
+  blk @c4
+    let %eW = E%ec, %kW
+    T%eW ? @m_W() : @c5()
+  blk @m_W
+    let %r = c^re_is_word(%ch)
+    let %z = E%r, %k0
+    let %ri = Ci%z
+    R%ri
+  blk @c5
+    let %es = E%ec, %ks
+    T%es ? @m_s() : @c6()
+  blk @m_s
+    let %r = c^re_is_space(%ch)
+    R%r
+  blk @c6
+    let %eS = E%ec, %kS
+    T%eS ? @m_S() : @lit()
+  blk @m_S
+    let %r = c^re_is_space(%ch)
+    let %z = E%r, %k0
+    let %ri = Ci%z
+    R%ri
+  blk @lit
+    let %r = c^re_char_eq(%ec, %ch, %flags)
+    R%r
+
+# Match single non-group atom at pat[pp] against ch.
+# Writes next pat index after atom to out_next[0]. Returns 1/0.
+fn ^re_atom_len i p i i
+  blk @entry %pat:p %plen:i %pp:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k91 = ki91
+    let %k92 = ki92
+    let %k93 = ki93
+    let %ch = g%pat, %pp
+    let %eb = E%ch, %k92
+    T%eb ? @bs() : @chk_cl()
+  blk @bs
+    let %pn = !a%pp, %k2
+    let %over = G%pn, %plen
+    let %res = Q%over, %plen, %pn
+    R%res
+  blk @chk_cl
+    let %ec = E%ch, %k91
+    T%ec ? @cl() : @one()
+  blk @cl
+    let %p1 = !a%pp, %k1
+    J@cl_lp(%p1, %k1)
+  blk @cl_lp %p:i %first:i
+    let %lt = L%p, %plen
+    T%lt ? @cl_s() : @cl_end(%p)
+  blk @cl_s
+    let %c = g%pat, %p
+    let %ebs = E%c, %k92
+    T%ebs ? @cl_bs() : @cl_chk()
+  blk @cl_bs
+    let %pn = !a%p, %k2
+    J@cl_lp(%pn, %k0)
+  blk @cl_chk
+    let %k0 = ki0
+    let %nf = E%first, %k0
+    let %er = E%c, %k93
+    let %dn = A%nf, %er
+    T%dn ? @cl_ok() : @cl_adv()
+  blk @cl_ok
+    let %pn = !a%p, %k1
+    R%pn
+  blk @cl_adv
+    let %pn = !a%p, %k1
+    J@cl_lp(%pn, %k0)
+  blk @cl_end %p:i
+    R%p
+  blk @one
+    let %pn = !a%pp, %k1
+    R%pn
+
+fn ^re_atom_match i p i i i i
+  blk @entry %pat:p %plen:i %pp:i %ch:i %flags:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k10 = ki10
+    let %k46 = ki46
+    let %k91 = ki91
+    let %k92 = ki92
+    let %pc = g%pat, %pp
+    let %edot = E%pc, %k46
+    T%edot ? @dot() : @chk_bs()
+  blk @dot
+    let %nnl = N%ch, %k10
+    let %r = Ci%nnl
+    R%r
+  blk @chk_bs
+    let %ebs = E%pc, %k92
+    T%ebs ? @bs() : @chk_cl()
+  blk @bs
+    let %p1 = !a%pp, %k1
+    let %lt = L%p1, %plen
+    T%lt ? @bs_go() : @no()
+  blk @bs_go
+    let %ec = g%pat, %p1
+    let %r = c^re_match_escape(%ec, %ch, %flags)
+    R%r
+  blk @chk_cl
+    let %ecl = E%pc, %k91
+    T%ecl ? @cl() : @lit()
+  blk @cl
+    let %k8 = ki8
+    let %tmp = Y0(%k8)
+    let %r = c^re_match_class(%pat, %plen, %pp, %ch, %flags, %tmp)
+    Y8(%tmp)
+    R%r
+  blk @lit
+    let %r = c^re_char_eq(%pc, %ch, %flags)
+    R%r
+  blk @no
+    R%k0
+
+# Core recursive matcher: match pat[pp..plen) starting at text[tp].
+# Writes end position into out_end[0]. Returns 1/0.
+fn ^re_here i p i i p i i p i
+  blk @entry %pat:p %plen:i %pp:i %text:p %tlen:i %tp:i %out_end:p %flags:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k36 = ki36
+    let %k40 = ki40
+    let %k42 = ki42
+    let %k43 = ki43
+    let %k63 = ki63
+    let %k123 = ki123
+    let %k124 = ki124
+    let %k125 = ki125
+    let %k44 = ki44
+    let %k94 = ki94
+    let %done_p = E%pp, %plen
+    T%done_p ? @ok() : @chk_alt_end()
+  blk @ok
+    w%out_end, %k0, %tp
+    R%k1
+  blk @chk_alt_end
+    let %c0 = g%pat, %pp
+    let %is_bar = E%c0, %k124
+    T%is_bar ? @ok() : @chk_anc()
+  blk @chk_anc
+    let %is_dol = E%c0, %k36
+    T%is_dol ? @dol() : @chk_grp()
+  blk @dol
+    let %at_end = E%tp, %tlen
+    T%at_end ? @dol_ok() : @no()
+  blk @dol_ok
+    let %pp1 = !a%pp, %k1
+    let %r = c^re_here(%pat, %plen, %pp1, %text, %tlen, %tp, %out_end, %flags)
+    R%r
+  blk @chk_grp
+    let %is_lp = E%c0, %k40
+    T%is_lp ? @grp() : @atom()
+  blk @grp
+    let %rp = c^re_find_rparen(%pat, %plen, %pp)
+    let %bad_rp = L%rp, %k0
+    T-%bad_rp ? @no() : @grp_go()
+  blk @grp_go
+    let %gp = !a%pp, %k1
+    let %after_g = !a%rp, %k1
+    let %k8 = ki8
+    let %ge = Y0(%k8)
+    let %gh = c^re_branch(%pat, %rp, %gp, %text, %tlen, %tp, %ge, %flags)
+    let %gh_b = N%gh, %k0
+    T%gh_b ? @grp_rest() : @grp_fail()
+  blk @grp_rest
+    let %ntp = li%ge, %k0
+    Y8(%ge)
+    let %r = c^re_here(%pat, %plen, %after_g, %text, %tlen, %ntp, %out_end, %flags)
+    R%r
+  blk @grp_fail
+    Y8(%ge)
+    R%k0
+  blk @atom
+    let %atom_end = c^re_atom_len(%pat, %plen, %pp)
+    let %has_q = L%atom_end, %plen
+    T%has_q ? @q_chk() : @no_q()
+  blk @q_chk
+    let %qc = g%pat, %atom_end
+    let %q_star = E%qc, %k42
+    T%q_star ? @q_star_go() : @q_plus_chk()
+  blk @q_plus_chk
+    let %q_plus = E%qc, %k43
+    T%q_plus ? @q_plus_go() : @q_opt_chk()
+  blk @q_opt_chk
+    let %q_opt = E%qc, %k63
+    T%q_opt ? @q_opt_go() : @q_brace_chk()
+  blk @q_brace_chk
+    let %q_lb = E%qc, %k123
+    T%q_lb ? @q_brace_go() : @no_q()
+  blk @q_star_go
+    let %rest = !a%atom_end, %k1
+    let %k99999 = ki99999
+    let %r = c^re_repeat(%pat, %plen, %pp, %rest, %text, %tlen, %tp, %k0, %k99999, %out_end, %flags)
+    R%r
+  blk @q_plus_go
+    let %rest = !a%atom_end, %k1
+    let %k99999 = ki99999
+    let %r = c^re_repeat(%pat, %plen, %pp, %rest, %text, %tlen, %tp, %k1, %k99999, %out_end, %flags)
+    R%r
+  blk @q_opt_go
+    let %rest = !a%atom_end, %k1
+    let %r = c^re_repeat(%pat, %plen, %pp, %rest, %text, %tlen, %tp, %k0, %k1, %out_end, %flags)
+    R%r
+  blk @q_brace_go
+    let %k8 = ki8
+    let %op = Y0(%k8)
+    let %bs = !a%atom_end, %k1
+    let %min_n = c^re_parse_int(%pat, %plen, %bs, %op)
+    let %p_after = li%op, %k0
+    let %has_c = L%p_after, %plen
+    T%has_c ? @qb_c() : @qb_bad()
+  blk @qb_c
+    let %cc = g%pat, %p_after
+    let %is_rb = E%cc, %k125
+    T%is_rb ? @qb_exact() : @qb_com()
+  blk @qb_exact
+    Y8(%op)
+    let %rest = !a%p_after, %k1
+    let %r = c^re_repeat(%pat, %plen, %pp, %rest, %text, %tlen, %tp, %min_n, %min_n, %out_end, %flags)
+    R%r
+  blk @qb_com
+    let %is_com = E%cc, %k44
+    T%is_com ? @qb_max() : @qb_bad()
+  blk @qb_max
+    let %ms = !a%p_after, %k1
+    let %ltm = L%ms, %plen
+    T%ltm ? @qb_mc() : @qb_bad()
+  blk @qb_mc
+    let %mc = g%pat, %ms
+    let %is_rb2 = E%mc, %k125
+    T%is_rb2 ? @qb_unbounded() : @qb_bounded()
+  blk @qb_unbounded
+    Y8(%op)
+    let %rest = !a%ms, %k1
+    let %k99999 = ki99999
+    let %r = c^re_repeat(%pat, %plen, %pp, %rest, %text, %tlen, %tp, %min_n, %k99999, %out_end, %flags)
+    R%r
+  blk @qb_bounded
+    let %max_n = c^re_parse_int(%pat, %plen, %ms, %op)
+    let %pe = li%op, %k0
+    Y8(%op)
+    let %ok_rb = L%pe, %plen
+    T%ok_rb ? @qb_bchk() : @no_q()
+  blk @qb_bchk
+    let %ec = g%pat, %pe
+    let %is_rb3 = E%ec, %k125
+    T%is_rb3 ? @qb_bgo() : @no_q()
+  blk @qb_bgo
+    let %rest = !a%pe, %k1
+    let %r = c^re_repeat(%pat, %plen, %pp, %rest, %text, %tlen, %tp, %min_n, %max_n, %out_end, %flags)
+    R%r
+  blk @qb_bad
+    Y8(%op)
+    J@no_q()
+  blk @no_q
+    let %has_t = L%tp, %tlen
+    T%has_t ? @nq_m() : @no()
+  blk @nq_m
+    let %tc = g%text, %tp
+    let %am = c^re_atom_match(%pat, %plen, %pp, %tc, %flags)
+    let %amb = N%am, %k0
+    T%amb ? @nq_next() : @no()
+  blk @nq_next
+    let %tp1 = !a%tp, %k1
+    let %r = c^re_here(%pat, %plen, %atom_end, %text, %tlen, %tp1, %out_end, %flags)
+    R%r
+  blk @no
+    R%k0
+
+# Greedy repetition with backtracking: min_n .. max_n copies of atom at pat[pp].
+fn ^re_repeat i p i i i p i i i i p i
+  blk @entry %pat:p %plen:i %pp:i %rest:i %text:p %tlen:i %tp:i %min_n:i %max_n:i %out_end:p %flags:i
+    let %k0 = ki0
+    let %k1 = ki1
+    # Count greedy max matches
+    J@cnt_lp(%k0, %tp)
+  blk @cnt_lp %cnt:i %cp:i
+    let %room = L%cnt, %max_n
+    let %has_t = L%cp, %tlen
+    let %go = A%room, %has_t
+    T+%go ? @cnt_chk() : @bt_init()
+  blk @cnt_lp_end
+    J@bt_init()
+  blk @cnt_chk
+    let %tc = g%text, %cp
+    let %am = c^re_atom_match(%pat, %plen, %pp, %tc, %flags)
+    let %amb = N%am, %k0
+    T%amb ? @cnt_adv() : @bt_init()
+  blk @cnt_adv
+    let %c1 = !a%cnt, %k1
+    let %cp1 = !a%cp, %k1
+    J@cnt_lp(%c1, %cp1)
+  blk @bt_init
+    # Backtrack from cnt down to min_n
+    J@bt_lp(%cnt)
+  blk @bt_lp %cur:i
+    let %ge = G%cur, %min_n
+    let %eq = E%cur, %min_n
+    let %ok = O%ge, %eq
+    T+%ok ? @bt_try() : @no()
+  blk @bt_try
+    let %ntp = !a%tp, %cur
+    let %r = c^re_here(%pat, %plen, %rest, %text, %tlen, %ntp, %out_end, %flags)
+    let %rb = N%r, %k0
+    T%rb ? @yes() : @bt_dec()
+  blk @bt_dec
+    let %c1 = !s%cur, %k1
+    J@bt_lp(%c1)
+  blk @yes
+    R%k1
+  blk @no
+    R%k0
+
+# Try each top-level '|'-separated branch in pat[pp..plen) at text[tp].
+fn ^re_branch i p i i p i i p i
+  blk @entry %pat:p %plen:i %pp:i %text:p %tlen:i %tp:i %out_end:p %flags:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k40 = ki40
+    let %k41 = ki41
+    let %k91 = ki91
+    let %k92 = ki92
+    let %k93 = ki93
+    let %k124 = ki124
+    J@try_b(%pp)
+  blk @try_b %bp:i
+    let %r = c^re_here(%pat, %plen, %bp, %text, %tlen, %tp, %out_end, %flags)
+    let %rb = N%r, %k0
+    T%rb ? @yes() : @skip_b(%bp, %k0, %k0)
+  blk @skip_b %p:i %depth:i %incl:i
+    let %lt = L%p, %plen
+    T%lt ? @sb_c() : @no()
+  blk @sb_c
+    let %ch = g%pat, %p
+    let %eb = E%ch, %k92
+    T%eb ? @sb_bs() : @sb_cl()
+  blk @sb_bs
+    let %k2 = ki2
+    let %pn = !a%p, %k2
+    J@skip_b(%pn, %depth, %incl)
+  blk @sb_cl
+    let %ic = N%incl, %k0
+    T%ic ? @sb_in() : @sb_out()
+  blk @sb_in
+    let %er = E%ch, %k93
+    let %ni = Q%er, %k0, %k1
+    let %pn = !a%p, %k1
+    J@skip_b(%pn, %depth, %ni)
+  blk @sb_out
+    let %el = E%ch, %k91
+    T%el ? @sb_ecl() : @sb_p()
+  blk @sb_ecl
+    let %pn = !a%p, %k1
+    J@skip_b(%pn, %depth, %k1)
+  blk @sb_p
+    let %lp_c = E%ch, %k40
+    T%lp_c ? @sb_inc() : @sb_rp()
+  blk @sb_inc
+    let %pn = !a%p, %k1
+    let %dn = !a%depth, %k1
+    J@skip_b(%pn, %dn, %k0)
+  blk @sb_rp
+    let %rp_c = E%ch, %k41
+    T%rp_c ? @sb_dec() : @sb_bar()
+  blk @sb_dec
+    let %dn = !s%depth, %k1
+    let %pn = !a%p, %k1
+    J@skip_b(%pn, %dn, %k0)
+  blk @sb_bar
+    let %d0 = E%depth, %k0
+    let %isb = E%ch, %k124
+    let %hit = A%d0, %isb
+    T%hit ? @sb_next() : @sb_adv()
+  blk @sb_next
+    let %pn = !a%p, %k1
+    J@try_b(%pn)
+  blk @sb_adv
+    let %pn = !a%p, %k1
+    J@skip_b(%pn, %depth, %k0)
+  blk @yes
+    R%k1
+  blk @no
+    R%k0
+
+# Public anchored match at pos.
+fn ^re_match_at i p i p i i p i
+  blk @entry %pat:p %plen:i %text:p %tlen:i %pos:i %out_end:p %flags:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k94 = ki94
+    let %has = G%plen, %k0
+    T%has ? @chk_hat() : @ok()
+  blk @ok
+    w%out_end, %k0, %pos
+    R%k1
+  blk @chk_hat
+    let %c0 = g%pat, %k0
+    let %ish = E%c0, %k94
+    T%ish ? @hat() : @go(%k0)
+  blk @hat
+    let %at0 = E%pos, %k0
+    T%at0 ? @go(%k1) : @no()
+  blk @go %pp:i
+    let %r = c^re_branch(%pat, %plen, %pp, %text, %tlen, %pos, %out_end, %flags)
+    R%r
+  blk @no
+    R%k0
+
+# Public unanchored search across text[0..tlen].
+fn ^re_search i p i p i p p i
+  blk @entry %pat:p %plen:i %text:p %tlen:i %out_start:p %out_end:p %flags:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k94 = ki94
+    let %has = G%plen, %k0
+    T%has ? @chk_hat() : @empty_ok()
+  blk @empty_ok
+    w%out_start, %k0, %k0
+    w%out_end, %k0, %k0
+    R%k1
+  blk @chk_hat
+    let %c0 = g%pat, %k0
+    let %ish = E%c0, %k94
+    T%ish ? @anchored() : @lp(%k0)
+  blk @anchored
+    let %r = c^re_match_at(%pat, %plen, %text, %tlen, %k0, %out_end, %flags)
+    let %rb = N%r, %k0
+    T%rb ? @hit(%k0) : @no()
+  blk @lp %pos:i
+    let %le = L%pos, %tlen
+    let %eq = E%pos, %tlen
+    let %ok = O%le, %eq
+    T+%ok ? @try_p() : @no()
+  blk @try_p
+    let %r = c^re_branch(%pat, %plen, %k0, %text, %tlen, %pos, %out_end, %flags)
+    let %rb = N%r, %k0
+    T%rb ? @hit(%pos) : @adv()
+  blk @adv
+    let %pn = !a%pos, %k1
+    J@lp(%pn)
+  blk @hit %st:i
+    w%out_start, %k0, %st
+    R%k1
+  blk @no
+    R%k0

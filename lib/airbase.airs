@@ -1,0 +1,1218 @@
+# lib/airbase.airs — Airbase v3: Ultra-fast compact single-file DB in pure Air
+# Zero C, zero SQLite, zero external dependencies.
+#
+# Optimizations in v3:
+#   1. 256-entry lookup-table CRC32 (~8x faster than bit-by-bit)
+#   2. Single-syscall buffered save (1 fwrite) and open (1 fread)
+#   3. FNV-1a string interning with compact sym_id stored in cells (8 B/cell RAM, 4 B/cell disk)
+#   4. Running-offset symbol dictionary (4 B/unique string on disk, zero duplicate cell hashing on open)
+#   5. Single-integer sym_id equality in ab_count_eq / ab_where_eq
+#   6. Atomic save (write <path>.tmp -> rename over <path>)
+#
+# Binary .adb v3 format (little-endian):
+#   Header (24 B):
+#     0..4   magic "AIRB" (0x42524941 = 1112688961)
+#     4..8   version = 3
+#     8..12  n_tables
+#     12..16 n_syms
+#     16..20 arena_used
+#     20..24 crc32 (of payload bytes 24..EOF)
+#   Payload:
+#     [arena_used bytes: deduplicated raw string arena]
+#     [n_syms * 4B: sym_len:u32] (sym_off is running sum)
+#     Tables (n_tables times):
+#       [4B name_sym] [4B ncols] [4B next_id] [4B n_live_rows]
+#       Rows (n_live_rows times):
+#         [4B row_id]
+#         Cells (ncols times): [4B sym_id]
+#
+# In-memory DB handle layout (80 B = 10 i64 slots):
+#   [0] n_tables
+#   [1] max_tables (64)
+#   [2] tables_ptr   (each 64 B = 8 i64 slots)
+#   [3] arena_ptr
+#   [4] arena_used
+#   [5] arena_cap
+#   [6] intern_tab   (i64[intern_cap], stores sym_id + 1, 0 = empty)
+#   [7] intern_cap   (power of 2)
+#   [8] syms_ptr     ([off:i64, len:i64][intern_cap])
+#   [9] n_syms
+#
+# In-memory Table struct layout (64 B = 8 i64 slots):
+#   [0] name_sym     (i64)
+#   [1] unused       (i64)
+#   [2] ncols        (i64)
+#   [3] next_id      (i64)
+#   [4] nrows        (i64, includes tombstones)
+#   [5] row_cap      (i64)
+#   [6] rows_ptr     (each 24 B = [row_id:i64, alive:i64, cell_idx:i64])
+#   [7] cells_ptr    (each 8 B = sym_id:i64, nrows * ncols)
+
+fn ^ab_fnv1a u p i
+  blk @entry %s:p %len:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %basis = ku14695981039346656037
+    let %prime = ku1099511628211
+    J@lp(%k0, %basis)
+  blk @lp %i:i %h:u
+    let %lt = L%i, %len
+    T+%lt ? @step() : @done()
+  blk @step
+    let %b = g%s, %i
+    let %bu = Cu%b
+    let %hx = X%h, %bu
+    let %hm = m%hx, %prime
+    let %i1 = !a%i, %k1
+    J@lp(%i1, %hm)
+  blk @done
+    R%h
+
+# Build 256-entry IEEE CRC32 lookup table (1024 B = 256 * u32).
+fn ^ab_crc32_table p
+  blk @entry
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k4 = ki4
+    let %k8 = ki8
+    let %k256 = ki256
+    let %k1024 = ki1024
+    let %ku0 = ku0
+    let %ku1 = ku1
+    let %poly = ku3988292384
+    let %tab = Y0(%k1024)
+    J@lp(%k0)
+  blk @lp %i:i
+    let %lt = L%i, %k256
+    T+%lt ? @bit_init() : @done()
+  blk @bit_init
+    let %iu = Cu%i
+    J@bit(%k0, %iu)
+  blk @bit %j:i %c:u
+    let %lt = L%j, %k8
+    T+%lt ? @bstep() : @store()
+  blk @bstep
+    let %lsb = A%c, %ku1
+    let %sh = H%c, %ku1
+    let %is1 = N%lsb, %ku0
+    let %xp = X%sh, %poly
+    let %nc = Q%is1, %xp, %sh
+    let %j1 = !a%j, %k1
+    J@bit(%j1, %nc)
+  blk @store
+    let %off = !m%i, %k4
+    let %ci = Ci%c
+    Y27(%tab, %off, %ci)
+    let %i1 = !a%i, %k1
+    J@lp(%i1)
+  blk @done
+    R%tab
+
+# Fast table-driven CRC32 (8x faster than bit-by-bit).
+fn ^ab_crc32 i p i
+  blk @entry %buf:p %len:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k4 = ki4
+    let %k8u = ku8
+    let %m8 = ku255
+    let %mask = ku4294967295
+    let %tab = c^ab_crc32_table()
+    J@lp(%k0, %mask)
+  blk @lp %i:i %crc:u
+    let %lt = L%i, %len
+    T+%lt ? @step() : @done()
+  blk @step
+    let %b = g%buf, %i
+    let %bu = Cu%b
+    let %x0 = X%crc, %bu
+    let %idx_u = A%x0, %m8
+    let %idx = Ci%idx_u
+    let %off = !m%idx, %k4
+    let %tv = Y25(%tab, %off)
+    let %sh = H%crc, %k8u
+    let %nc = X%sh, %tv
+    let %i1 = !a%i, %k1
+    J@lp(%i1, %nc)
+  blk @done
+    Y8(%tab)
+    let %res_u = X%crc, %mask
+    let %res = Ci%res_u
+    R%res
+
+fn ^ab_intern_grow v p
+  blk @entry %db:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k9 = ki9
+    let %k16 = ki16
+    let %old_cap = li%db, %k7
+    let %new_cap = !m%old_cap, %k2
+    let %new_mask = !s%new_cap, %k1
+    let %new_mask_u = Cu%new_mask
+    let %tab_sz = !m%new_cap, %k8
+    let %sym_sz = !m%new_cap, %k16
+    let %new_tab = Y11(%tab_sz)
+    let %old_syms = lp%db, %k8
+    let %new_syms = Y12(%old_syms, %sym_sz)
+    let %old_tab = lp%db, %k6
+    let %ap = lp%db, %k3
+    let %ns = li%db, %k9
+    J@lp(%k0)
+  blk @lp %si:i
+    let %lt = L%si, %ns
+    T+%lt ? @rehash() : @done()
+  blk @rehash
+    let %so = !m%si, %k16
+    let %sp = z%new_syms, %so
+    let %off = li%sp, %k0
+    let %ln = li%sp, %k1
+    let %str = z%ap, %off
+    let %h = c^ab_fnv1a(%str, %ln)
+    let %sl_u = A%h, %new_mask_u
+    let %sl = Ci%sl_u
+    let %si1 = !a%si, %k1
+    J@probe(%sl)
+  blk @probe %idx:i
+    let %cur = li%new_tab, %idx
+    let %emp = E%cur, %k0
+    T%emp ? @put() : @nxt()
+  blk @put
+    w%new_tab, %idx, %si1
+    J@lp(%si1)
+  blk @nxt
+    let %p1 = !a%idx, %k1
+    let %p1_u = Cu%p1
+    let %nm_u = A%p1_u, %new_mask_u
+    let %nm = Ci%nm_u
+    J@probe(%nm)
+  blk @done
+    Y8(%old_tab)
+    w%db, %k6, %new_tab
+    w%db, %k7, %new_cap
+    w%db, %k8, %new_syms
+    R
+
+# Look up string in intern table; returns sym_id (>= 0) or -1 if missing.
+fn ^ab_intern_find_sym i p p i
+  blk @entry %db:p %src:p %len:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k3 = ki3
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k16 = ki16
+    let %tab = lp%db, %k6
+    let %cap = li%db, %k7
+    let %syms = lp%db, %k8
+    let %ap = lp%db, %k3
+    let %mask = !s%cap, %k1
+    let %mask_u = Cu%mask
+    let %h = c^ab_fnv1a(%src, %len)
+    let %sl_u = A%h, %mask_u
+    let %sl = Ci%sl_u
+    J@probe(%sl)
+  blk @probe %idx:i
+    let %cur = li%tab, %idx
+    let %emp = E%cur, %k0
+    T%emp ? @miss() : @chk()
+  blk @chk
+    let %si = !s%cur, %k1
+    let %so = !m%si, %k16
+    let %sp = z%syms, %so
+    let %ln = li%sp, %k1
+    let %el = E%ln, %len
+    T%el ? @cmp() : @nxt()
+  blk @cmp
+    let %off = li%sp, %k0
+    let %ptr = z%ap, %off
+    let %has = G%len, %k0
+    T%has ? @do_cm() : @hit(%si)
+  blk @do_cm
+    let %cm = Y15(%ptr, %src, %len)
+    let %eq = E%cm, %k0
+    T%eq ? @hit(%si) : @nxt()
+  blk @hit %id:i
+    R%id
+  blk @nxt
+    let %p1 = !a%idx, %k1
+    let %p1_u = Cu%p1
+    let %nm_u = A%p1_u, %mask_u
+    let %nm = Ci%nm_u
+    J@probe(%nm)
+  blk @miss
+    let %km1 = ki-1
+    R%km1
+
+# Intern string into deduplicated arena; returns sym_id (>= 0).
+fn ^ab_intern i p p i
+  blk @entry %db:p %src:p %len:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k5 = ki5
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k9 = ki9
+    let %k10 = ki10
+    let %k16 = ki16
+    let %ex = c^ab_intern_find_sym(%db, %src, %len)
+    let %hit = G%ex, %k0
+    let %hit0 = E%ex, %k0
+    let %found = O%hit, %hit0
+    T%found ? @ret_ex() : @chk_load()
+  blk @ret_ex
+    R%ex
+  blk @chk_load
+    let %ns = li%db, %k9
+    let %cap_i = li%db, %k7
+    let %n10 = !m%ns, %k10
+    let %c7 = !m%cap_i, %k7
+    let %over_i = G%n10, %c7
+    T-%over_i ? @grow_i() : @ins_arena()
+  blk @grow_i
+    x^ab_intern_grow(%db)
+    J@ins_arena()
+  blk @ins_arena
+    let %used = li%db, %k4
+    let %cap = li%db, %k5
+    let %need = !a%used, %len
+    let %over = G%need, %cap
+    T-%over ? @grow_a() : @copy()
+  blk @grow_a
+    let %ncap0 = !m%cap, %k2
+    let %too_small = L%ncap0, %need
+    let %ncap = Q%too_small, %need, %ncap0
+    let %extra = ki65536
+    let %ncap2 = !a%ncap, %extra
+    let %ap0 = lp%db, %k3
+    let %ap1 = Y12(%ap0, %ncap2)
+    w%db, %k3, %ap1
+    w%db, %k5, %ncap2
+    J@copy()
+  blk @copy
+    let %ap = lp%db, %k3
+    let %dst = z%ap, %used
+    let %has = G%len, %k0
+    T%has ? @do_cp() : @rec_sym()
+  blk @do_cp
+    Y13(%dst, %src, %len)
+    J@rec_sym()
+  blk @rec_sym
+    w%db, %k4, %need
+    let %syms = lp%db, %k8
+    let %so = !m%ns, %k16
+    let %sp = z%syms, %so
+    w%sp, %k0, %used
+    w%sp, %k1, %len
+    let %ns1 = !a%ns, %k1
+    w%db, %k9, %ns1
+    let %tab = lp%db, %k6
+    let %icap = li%db, %k7
+    let %mask = !s%icap, %k1
+    let %mask_u = Cu%mask
+    let %h = c^ab_fnv1a(%dst, %len)
+    let %sl_u = A%h, %mask_u
+    let %sl = Ci%sl_u
+    J@probe(%sl)
+  blk @probe %idx:i
+    let %cur = li%tab, %idx
+    let %emp = E%cur, %k0
+    T%emp ? @put() : @nxt()
+  blk @put
+    w%tab, %idx, %ns1
+    R%ns
+  blk @nxt
+    let %p1 = !a%idx, %k1
+    let %p1_u = Cu%p1
+    let %nm_u = A%p1_u, %mask_u
+    let %nm = Ci%nm_u
+    J@probe(%nm)
+
+fn ^ab_new p
+  blk @entry
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k5 = ki5
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k9 = ki9
+    let %k64 = ki64
+    let %k80 = ki80
+    let %k4096 = ki4096
+    let %k1m = ki1048576
+    let %icap = ki16384
+    let %tab_sz = ki131072
+    let %sym_sz = ki262144
+    let %db = Y11(%k80)
+    let %tabs = Y11(%k4096)
+    let %arena = Y0(%k1m)
+    let %tab = Y11(%tab_sz)
+    let %syms = Y11(%sym_sz)
+    w%db, %k0, %k0
+    w%db, %k1, %k64
+    w%db, %k2, %tabs
+    w%db, %k3, %arena
+    w%db, %k4, %k0
+    w%db, %k5, %k1m
+    w%db, %k6, %tab
+    w%db, %k7, %icap
+    w%db, %k8, %syms
+    w%db, %k9, %k0
+    R%db
+
+fn ^ab_table_ptr p p i
+  blk @entry %db:p %tid:i
+    let %k2 = ki2
+    let %k64 = ki64
+    let %tabs = lp%db, %k2
+    let %off = !m%tid, %k64
+    let %tp = z%tabs, %off
+    R%tp
+
+fn ^ab_table_create i p p i i
+  blk @entry %db:p %name:p %nlen:i %ncols:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k5 = ki5
+    let %k6 = ki6
+    let %k7 = ki7
+    let %nt = li%db, %k0
+    let %mt = li%db, %k1
+    let %room = L%nt, %mt
+    T+%room ? @ok() : @fail()
+  blk @ok
+    let %nsym = c^ab_intern(%db, %name, %nlen)
+    let %tp = c^ab_table_ptr(%db, %nt)
+    let %init_cap = ki64
+    let %k24 = ki24
+    let %k8 = ki8
+    let %rh_sz = !m%init_cap, %k24
+    let %cs_sz = !m%init_cap, %k8
+    let %cm_sz = !m%cs_sz, %ncols
+    let %rows = Y11(%rh_sz)
+    let %cells = Y11(%cm_sz)
+    w%tp, %k0, %nsym
+    w%tp, %k1, %k0
+    w%tp, %k2, %ncols
+    w%tp, %k3, %k1
+    w%tp, %k4, %k0
+    w%tp, %k5, %init_cap
+    w%tp, %k6, %rows
+    w%tp, %k7, %cells
+    let %nt1 = !a%nt, %k1
+    w%db, %k0, %nt1
+    R%nt
+  blk @fail
+    let %km1 = ki-1
+    R%km1
+
+fn ^ab_table_find i p p i
+  blk @entry %db:p %name:p %nlen:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %nsym = c^ab_intern_find_sym(%db, %name, %nlen)
+    let %miss = L%nsym, %k0
+    T-%miss ? @notf() : @init()
+  blk @init
+    let %nt = li%db, %k0
+    J@lp(%k0)
+  blk @lp %i:i
+    let %lt = L%i, %nt
+    T+%lt ? @chk() : @notf()
+  blk @chk
+    let %tp = c^ab_table_ptr(%db, %i)
+    let %ts = li%tp, %k0
+    let %eq = E%ts, %nsym
+    T%eq ? @found() : @adv()
+  blk @found
+    R%i
+  blk @adv
+    let %i1 = !a%i, %k1
+    J@lp(%i1)
+  blk @notf
+    let %km1 = ki-1
+    R%km1
+
+fn ^ab_row_grow v p
+  blk @entry %tp:p
+    let %k2 = ki2
+    let %k5 = ki5
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k24 = ki24
+    let %ncols = li%tp, %k2
+    let %cap = li%tp, %k5
+    let %ncap = !m%cap, %k2
+    let %rh_sz = !m%ncap, %k24
+    let %cs_sz = !m%ncap, %k8
+    let %cm_sz = !m%cs_sz, %ncols
+    let %r0 = lp%tp, %k6
+    let %c0 = lp%tp, %k7
+    let %r1 = Y12(%r0, %rh_sz)
+    let %c1 = Y12(%c0, %cm_sz)
+    w%tp, %k5, %ncap
+    w%tp, %k6, %r1
+    w%tp, %k7, %c1
+    R
+
+fn ^ab_insert i p i p p i
+  blk @entry %db:p %tid:i %ptrs:p %lens:p %nvals:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k5 = ki5
+    let %k6 = ki6
+    let %k7 = ki7
+    let %nt = li%db, %k0
+    let %lt0 = L%tid, %k0
+    let %ge0 = G%tid, %nt
+    let %eq0 = E%tid, %nt
+    let %oob1 = O%ge0, %eq0
+    let %oob = O%lt0, %oob1
+    T-%oob ? @fail() : @go()
+  blk @go
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %ncols = li%tp, %k2
+    let %nrows = li%tp, %k4
+    let %cap = li%tp, %k5
+    let %full = E%nrows, %cap
+    T-%full ? @grow() : @ins()
+  blk @grow
+    x^ab_row_grow(%tp)
+    J@ins()
+  blk @ins
+    let %rid = li%tp, %k3
+    let %rid1 = !a%rid, %k1
+    w%tp, %k3, %rid1
+    let %k24 = ki24
+    let %rows = lp%tp, %k6
+    let %rho = !m%nrows, %k24
+    let %rhp = z%rows, %rho
+    w%rhp, %k0, %rid
+    w%rhp, %k1, %k1
+    w%rhp, %k2, %nrows
+    let %cells = lp%tp, %k7
+    let %base = !m%nrows, %ncols
+    J@clp(%k0)
+  blk @clp %c:i
+    let %lt = L%c, %ncols
+    T+%lt ? @cstep() : @done()
+  blk @cstep
+    let %has = L%c, %nvals
+    T%has ? @cp_val() : @cp_empty()
+  blk @cp_val
+    let %vp = lp%ptrs, %c
+    let %vl = li%lens, %c
+    let %sid = c^ab_intern(%db, %vp, %vl)
+    J@cp_st(%sid)
+  blk @cp_empty
+    let %s0 = c^ab_intern(%db, %tp, %k0)
+    J@cp_st(%s0)
+  blk @cp_st %sid:i
+    let %cidx = !a%base, %c
+    w%cells, %cidx, %sid
+    let %c1 = !a%c, %k1
+    J@clp(%c1)
+  blk @done
+    let %nr1 = !a%nrows, %k1
+    w%tp, %k4, %nr1
+    R%rid
+  blk @fail
+    let %km1 = ki-1
+    R%km1
+
+fn ^ab_row_slots i p i
+  blk @entry %db:p %tid:i
+    let %k4 = ki4
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %n = li%tp, %k4
+    R%n
+
+fn ^ab_row_alive i p i i
+  blk @entry %db:p %tid:i %ridx:i
+    let %k1 = ki1
+    let %k6 = ki6
+    let %k24 = ki24
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %rows = lp%tp, %k6
+    let %rho = !m%ridx, %k24
+    let %rhp = z%rows, %rho
+    let %a = li%rhp, %k1
+    R%a
+
+fn ^ab_row_id i p i i
+  blk @entry %db:p %tid:i %ridx:i
+    let %k0 = ki0
+    let %k6 = ki6
+    let %k24 = ki24
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %rows = lp%tp, %k6
+    let %rho = !m%ridx, %k24
+    let %rhp = z%rows, %rho
+    let %id = li%rhp, %k0
+    R%id
+
+fn ^ab_row_count i p i
+  blk @entry %db:p %tid:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k4 = ki4
+    let %k6 = ki6
+    let %k24 = ki24
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %nr = li%tp, %k4
+    let %rows = lp%tp, %k6
+    J@lp(%k0, %k0)
+  blk @lp %i:i %acc:i
+    let %lt = L%i, %nr
+    T+%lt ? @chk() : @done()
+  blk @chk
+    let %rho = !m%i, %k24
+    let %rhp = z%rows, %rho
+    let %al = li%rhp, %k1
+    let %na = !a%acc, %al
+    let %i1 = !a%i, %k1
+    J@lp(%i1, %na)
+  blk @done
+    R%acc
+
+fn ^ab_find_by_id i p i i
+  blk @entry %db:p %tid:i %rid:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k4 = ki4
+    let %k6 = ki6
+    let %k24 = ki24
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %nr = li%tp, %k4
+    let %rows = lp%tp, %k6
+    J@lp(%k0)
+  blk @lp %i:i
+    let %lt = L%i, %nr
+    T+%lt ? @chk() : @notf()
+  blk @chk
+    let %rho = !m%i, %k24
+    let %rhp = z%rows, %rho
+    let %al = li%rhp, %k1
+    let %id = li%rhp, %k0
+    let %alb = N%al, %k0
+    let %eid = E%id, %rid
+    let %hit = A%alb, %eid
+    T%hit ? @yes() : @adv()
+  blk @yes
+    R%i
+  blk @adv
+    let %i1 = !a%i, %k1
+    J@lp(%i1)
+  blk @notf
+    let %km1 = ki-1
+    R%km1
+
+fn ^ab_get_col p p i i i p
+  blk @entry %db:p %tid:i %ridx:i %col:i %out_len:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k16 = ki16
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %ncols = li%tp, %k2
+    let %cells = lp%tp, %k7
+    let %base = !m%ridx, %ncols
+    let %cidx = !a%base, %col
+    let %sid = li%cells, %cidx
+    let %syms = lp%db, %k8
+    let %so = !m%sid, %k16
+    let %sp = z%syms, %so
+    let %vo = li%sp, %k0
+    let %vl = li%sp, %k1
+    w%out_len, %k0, %vl
+    let %ap = lp%db, %k3
+    let %vp = z%ap, %vo
+    R%vp
+
+fn ^ab_set_col i p i i i p i
+  blk @entry %db:p %tid:i %ridx:i %col:i %vp:p %vl:i
+    let %k2 = ki2
+    let %k7 = ki7
+    let %k0 = ki0
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %ncols = li%tp, %k2
+    let %sid = c^ab_intern(%db, %vp, %vl)
+    let %cells = lp%tp, %k7
+    let %base = !m%ridx, %ncols
+    let %cidx = !a%base, %col
+    w%cells, %cidx, %sid
+    R%k0
+
+fn ^ab_delete i p i i
+  blk @entry %db:p %tid:i %ridx:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k6 = ki6
+    let %k24 = ki24
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %rows = lp%tp, %k6
+    let %rho = !m%ridx, %k24
+    let %rhp = z%rows, %rho
+    w%rhp, %k1, %k0
+    R%k0
+
+# Single-integer sym_id comparison in tight loop!
+fn ^ab_count_eq i p i i p i
+  blk @entry %db:p %tid:i %col:i %needle:p %nlen:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k4 = ki4
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k24 = ki24
+    let %nsym = c^ab_intern_find_sym(%db, %needle, %nlen)
+    let %miss = L%nsym, %k0
+    T-%miss ? @zero() : @scan()
+  blk @zero
+    R%k0
+  blk @scan
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %ncols = li%tp, %k2
+    let %nr = li%tp, %k4
+    let %rows = lp%tp, %k6
+    let %cells = lp%tp, %k7
+    J@lp(%k0, %k0, %col)
+  blk @lp %i:i %acc:i %cidx:i
+    let %lt = L%i, %nr
+    T+%lt ? @chk() : @done()
+  blk @chk
+    let %rho = !m%i, %k24
+    let %rhp = z%rows, %rho
+    let %al = li%rhp, %k1
+    let %sid = li%cells, %cidx
+    let %alb = N%al, %k0
+    let %es = E%sid, %nsym
+    let %hit = A%alb, %es
+    let %inc = Ci%hit
+    let %na = !a%acc, %inc
+    let %i1 = !a%i, %k1
+    let %cn = !a%cidx, %ncols
+    J@lp(%i1, %na, %cn)
+  blk @done
+    R%acc
+
+fn ^ab_where_eq i p i i p i p i
+  blk @entry %db:p %tid:i %col:i %needle:p %nlen:i %out:p %max_out:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k4 = ki4
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k24 = ki24
+    let %nsym = c^ab_intern_find_sym(%db, %needle, %nlen)
+    let %miss = L%nsym, %k0
+    T-%miss ? @zero() : @scan()
+  blk @zero
+    R%k0
+  blk @scan
+    let %tp = c^ab_table_ptr(%db, %tid)
+    let %ncols = li%tp, %k2
+    let %nr = li%tp, %k4
+    let %rows = lp%tp, %k6
+    let %cells = lp%tp, %k7
+    J@lp(%k0, %k0, %col)
+  blk @lp %i:i %cnt:i %cidx:i
+    let %lt = L%i, %nr
+    let %rm = L%cnt, %max_out
+    let %go = A%lt, %rm
+    T+%go ? @chk() : @done()
+  blk @chk
+    let %rho = !m%i, %k24
+    let %rhp = z%rows, %rho
+    let %al = li%rhp, %k1
+    let %sid = li%cells, %cidx
+    let %alb = N%al, %k0
+    let %es = E%sid, %nsym
+    let %hit = A%alb, %es
+    T%hit ? @push() : @adv(%cnt)
+  blk @push
+    w%out, %cnt, %i
+    let %c1 = !a%cnt, %k1
+    J@adv(%c1)
+  blk @adv %nc:i
+    let %i1 = !a%i, %k1
+    let %cn = !a%cidx, %ncols
+    J@lp(%i1, %nc, %cn)
+  blk @done
+    R%cnt
+
+fn ^ab_strlen i p
+  blk @entry %s:p
+    let %k0 = ki0
+    let %k1 = ki1
+    J@lp(%k0)
+  blk @lp %i:i
+    let %b = g%s, %i
+    let %z = E%b, %k0
+    T%z ? @dn() : @adv()
+  blk @adv
+    let %i1 = !a%i, %k1
+    J@lp(%i1)
+  blk @dn
+    R%i
+
+# Single-syscall buffered atomic save (.adb v3 + compact u32 sym_id + table CRC32).
+fn ^ab_save i p p
+  blk @entry %db:p %path:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k9 = ki9
+    let %k12 = ki12
+    let %k16 = ki16
+    let %k20 = ki20
+    let %k24 = ki24
+    let %nt = li%db, %k0
+    let %ap = lp%db, %k3
+    let %au = li%db, %k4
+    let %syms = lp%db, %k8
+    let %ns = li%db, %k9
+    let %dict_b = !m%ns, %k4
+    let %sz0 = !a%k24, %au
+    let %sz1 = !a%sz0, %dict_b
+    J@slp(%k0, %sz1)
+  blk @slp %ti:i %tot:i
+    let %lt = L%ti, %nt
+    T+%lt ? @sone() : @alloc()
+  blk @sone
+    let %tp = c^ab_table_ptr(%db, %ti)
+    let %nc = li%tp, %k2
+    let %nlive = c^ab_row_count(%db, %ti)
+    let %cb = !m%nc, %k4
+    let %rb = !a%k4, %cb
+    let %tb = !m%nlive, %rb
+    let %t1 = !a%tot, %k16
+    let %t2 = !a%t1, %tb
+    let %ti1 = !a%ti, %k1
+    J@slp(%ti1, %t2)
+  blk @alloc
+    let %out = Y0(%tot)
+    let %np = kp0
+    let %obad = E%out, %np
+    T-%obad ? @err() : @ser()
+  blk @ser
+    # Header (24 B)
+    let %mag = ki1112688961
+    Y27(%out, %k0, %mag)
+    Y27(%out, %k4, %k3)
+    Y27(%out, %k8, %nt)
+    Y27(%out, %k12, %ns)
+    Y27(%out, %k16, %au)
+    # Arena
+    let %has_a = G%au, %k0
+    T%has_a ? @cp_a() : @dict_init(%k24)
+  blk @cp_a
+    let %adst = z%out, %k24
+    Y13(%adst, %ap, %au)
+    let %dp0 = !a%k24, %au
+    J@dict_init(%dp0)
+  blk @dict_init %dp_base:i
+    J@dlp(%k0, %dp_base)
+  blk @dlp %si:i %dp:i
+    let %lt = L%si, %ns
+    T+%lt ? @done_s() : @tlp(%k0, %dp)
+  blk @done_s
+    let %so = !m%si, %k16
+    let %sp = z%syms, %so
+    let %sl = li%sp, %k1
+    let %wp = z%out, %dp
+    Y27(%wp, %k0, %sl)
+    let %dp1 = !a%dp, %k4
+    let %si1 = !a%si, %k1
+    J@dlp(%si1, %dp1)
+  blk @tlp %ti:i %pos:i
+    let %lt = L%ti, %nt
+    T+%lt ? @tone() : @finish()
+  blk @tone
+    let %tp = c^ab_table_ptr(%db, %ti)
+    let %nsym = li%tp, %k0
+    let %nc = li%tp, %k2
+    let %nid = li%tp, %k3
+    let %nr = li%tp, %k4
+    let %rows = lp%tp, %k6
+    let %cells = lp%tp, %k7
+    let %nlive = c^ab_row_count(%db, %ti)
+    let %hp = z%out, %pos
+    Y27(%hp, %k0, %nsym)
+    Y27(%hp, %k4, %nc)
+    Y27(%hp, %k8, %nid)
+    Y27(%hp, %k12, %nlive)
+    let %p_after_t = !a%pos, %k16
+    J@rlp(%k0, %p_after_t)
+  blk @rlp %ri:i %rp:i
+    let %lt = L%ri, %nr
+    T+%lt ? @rone() : @tnxt()
+  blk @rone
+    let %rho = !m%ri, %k24
+    let %rhp = z%rows, %rho
+    let %al = li%rhp, %k1
+    let %alb = N%al, %k0
+    T+%alb ? @wr_row() : @rnxt(%rp)
+  blk @wr_row
+    let %rid = li%rhp, %k0
+    let %wp = z%out, %rp
+    Y27(%wp, %k0, %rid)
+    let %cp0 = !a%rp, %k4
+    let %base = !m%ri, %nc
+    J@clp(%k0, %cp0)
+  blk @clp %ci:i %cp_off:i
+    let %lt = L%ci, %nc
+    T+%lt ? @cone() : @rnxt(%cp_off)
+  blk @cone
+    let %cidx = !a%base, %ci
+    let %sid = li%cells, %cidx
+    let %wp2 = z%out, %cp_off
+    Y27(%wp2, %k0, %sid)
+    let %cp_n = !a%cp_off, %k4
+    let %ci1 = !a%ci, %k1
+    J@clp(%ci1, %cp_n)
+  blk @rnxt %rp_n:i
+    let %ri1 = !a%ri, %k1
+    J@rlp(%ri1, %rp_n)
+  blk @tnxt
+    let %ti1 = !a%ti, %k1
+    J@tlp(%ti1, %rp)
+  blk @finish
+    let %pay_p = z%out, %k24
+    let %pay_l = !s%tot, %k24
+    let %crc = c^ab_crc32(%pay_p, %pay_l)
+    Y27(%out, %k20, %crc)
+    let %plen = c^ab_strlen(%path)
+    let %k5 = ki5
+    let %tsz = !a%plen, %k5
+    let %tmp_p = Y0(%tsz)
+    Y13(%tmp_p, %path, %plen)
+    let %suf = ks".tmp"
+    let %sdst = z%tmp_p, %plen
+    Y13(%sdst, %suf, %k5)
+    let %wb = ks"wb"
+    let %fp = Y1(%tmp_p, %wb)
+    let %fbad = E%fp, %np
+    T-%fbad ? @wr_fail() : @wr_go()
+  blk @wr_go
+    let %nw = Y3(%out, %tot, %fp)
+    Y4(%fp)
+    Y8(%out)
+    let %okw = E%nw, %tot
+    T+%okw ? @commit() : @rm_tmp()
+  blk @commit
+    Y46(%path)
+    let %rr = Y47(%tmp_p, %path)
+    Y8(%tmp_p)
+    R%rr
+  blk @rm_tmp
+    Y46(%tmp_p)
+    Y8(%tmp_p)
+    let %km1 = ki-1
+    R%km1
+  blk @wr_fail
+    Y8(%out)
+    Y8(%tmp_p)
+    let %km1 = ki-1
+    R%km1
+  blk @err
+    let %km1 = ki-1
+    R%km1
+
+# Fast single-syscall open (.adb v3 + table CRC32 + direct dictionary load).
+fn ^ab_open p p
+  blk @entry %path:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k4 = ki4
+    let %k5 = ki5
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k8 = ki8
+    let %k9 = ki9
+    let %k12 = ki12
+    let %k16 = ki16
+    let %k20 = ki20
+    let %k24 = ki24
+    let %np = kp0
+    let %mb = Y11(%k24)
+    let %sr = Y44(%path, %mb)
+    let %fsz = li%mb, %k1
+    Y8(%mb)
+    let %ok_s = E%sr, %k0
+    let %ok_l = G%fsz, %k24
+    let %ok_le = E%fsz, %k24
+    let %ok_sz = O%ok_l, %ok_le
+    let %ok_all = A%ok_s, %ok_sz
+    T+%ok_all ? @rd_file() : @fresh()
+  blk @fresh
+    let %db0 = c^ab_new()
+    R%db0
+  blk @rd_file
+    let %rb = ks"rb"
+    let %fp = Y1(%path, %rb)
+    let %fbad = E%fp, %np
+    T-%fbad ? @fresh() : @slurp()
+  blk @slurp
+    let %buf = Y0(%fsz)
+    let %nr = Y2(%buf, %fsz, %fp)
+    Y4(%fp)
+    let %ok_r = E%nr, %fsz
+    T+%ok_r ? @chk_hdr() : @bad()
+  blk @bad
+    Y8(%buf)
+    let %db0 = c^ab_new()
+    R%db0
+  blk @chk_hdr
+    let %mag_u = Y25(%buf, %k0)
+    let %mag = Ci%mag_u
+    let %exp_m = ki1112688961
+    let %ver_u = Y25(%buf, %k4)
+    let %ver = Ci%ver_u
+    let %ok_m = E%mag, %exp_m
+    let %ok_v = E%ver, %k3
+    let %ok_hv = A%ok_m, %ok_v
+    T+%ok_hv ? @chk_crc() : @bad()
+  blk @chk_crc
+    let %want_u = Y25(%buf, %k20)
+    let %want = Ci%want_u
+    let %pay_p = z%buf, %k24
+    let %pay_l = !s%fsz, %k24
+    let %got = c^ab_crc32(%pay_p, %pay_l)
+    let %ok_c = E%want, %got
+    T+%ok_c ? @parse() : @bad()
+  blk @parse
+    let %nt_u = Y25(%buf, %k8)
+    let %nt = Ci%nt_u
+    let %ns_u = Y25(%buf, %k12)
+    let %ns = Ci%ns_u
+    let %au_u = Y25(%buf, %k16)
+    let %au = Ci%au_u
+    let %db = c^ab_new()
+    # Ensure arena capacity
+    let %need_a = !a%au, %k24
+    let %acap = li%db, %k5
+    let %grow_a = G%need_a, %acap
+    T%grow_a ? @grow_ar() : @cp_ar()
+  blk @grow_ar
+    let %ap0 = lp%db, %k3
+    let %extra = ki65536
+    let %ncap = !a%need_a, %extra
+    let %ap1 = Y12(%ap0, %ncap)
+    w%db, %k3, %ap1
+    w%db, %k5, %ncap
+    J@cp_ar()
+  blk @cp_ar
+    let %ap = lp%db, %k3
+    let %has_a = G%au, %k0
+    T%has_a ? @do_cp() : @grow_s_chk(%k24)
+  blk @do_cp
+    Y13(%ap, %pay_p, %au)
+    w%db, %k4, %au
+    let %dp0 = !a%k24, %au
+    J@grow_s_chk(%dp0)
+  blk @grow_s_chk %dp_base:i
+    # Ensure intern table capacity >= 2 * ns (power of 2)
+    let %need_i = !m%ns, %k2
+    let %icap0 = li%db, %k7
+    J@icap_lp(%icap0)
+  blk @icap_lp %ic:i
+    let %lt = L%ic, %need_i
+    T%lt ? @icap_d() : @icap_ok(%ic)
+  blk @icap_d
+    let %ic2 = !m%ic, %k2
+    J@icap_lp(%ic2)
+  blk @icap_ok %icap:i
+    let %old_ic = li%db, %k7
+    let %bigger = G%icap, %old_ic
+    T%bigger ? @realloc_i() : @dict_init()
+  blk @realloc_i
+    let %ot = lp%db, %k6
+    let %os = lp%db, %k8
+    Y8(%ot)
+    Y8(%os)
+    let %ts = !m%icap, %k8
+    let %ss = !m%icap, %k16
+    let %ntab = Y11(%ts)
+    let %nsym = Y11(%ss)
+    w%db, %k6, %ntab
+    w%db, %k7, %icap
+    w%db, %k8, %nsym
+    J@dict_init()
+  blk @dict_init
+    let %tab = lp%db, %k6
+    let %syms = lp%db, %k8
+    let %mask = !s%icap, %k1
+    let %mask_u = Cu%mask
+    J@dlp(%k0, %dp_base, %k0)
+  blk @dlp %si:i %dp:i %off:i
+    let %lt = L%si, %ns
+    T+%lt ? @done_s() : @tlp_init(%dp)
+  blk @done_s
+    let %wp = z%buf, %dp
+    let %sl_u = Y25(%wp, %k0)
+    let %sl = Ci%sl_u
+    let %so = !m%si, %k16
+    let %sp = z%syms, %so
+    w%sp, %k0, %off
+    w%sp, %k1, %sl
+    let %str = z%ap, %off
+    let %h = c^ab_fnv1a(%str, %sl)
+    let %slot_u = A%h, %mask_u
+    let %slot = Ci%slot_u
+    let %si1 = !a%si, %k1
+    J@iprobe(%slot)
+  blk @iprobe %idx:i
+    let %cur = li%tab, %idx
+    let %emp = E%cur, %k0
+    T%emp ? @iput() : @inxt()
+  blk @iput
+    w%tab, %idx, %si1
+    let %dp1 = !a%dp, %k4
+    let %off1 = !a%off, %sl
+    J@dlp(%si1, %dp1, %off1)
+  blk @inxt
+    let %p1 = !a%idx, %k1
+    let %p1_u = Cu%p1
+    let %nm_u = A%p1_u, %mask_u
+    let %nm = Ci%nm_u
+    J@iprobe(%nm)
+  blk @tlp_init %tpos:i
+    w%db, %k9, %ns
+    J@tlp(%k0, %tpos)
+  blk @tlp %ti:i %pos:i
+    let %lt = L%ti, %nt
+    T+%lt ? @tone() : @done()
+  blk @tone
+    let %hp = z%buf, %pos
+    let %nsym_u = Y25(%hp, %k0)
+    let %nsym = Ci%nsym_u
+    let %nc_u = Y25(%hp, %k4)
+    let %nc = Ci%nc_u
+    let %nid_u = Y25(%hp, %k8)
+    let %nid = Ci%nid_u
+    let %nlive_u = Y25(%hp, %k12)
+    let %nlive = Ci%nlive_u
+    let %tp = c^ab_table_ptr(%db, %ti)
+    let %cap0 = ki64
+    let %too = L%cap0, %nlive
+    let %rcap = Q%too, %nlive, %cap0
+    let %rh_sz = !m%rcap, %k24
+    let %cs_sz = !m%rcap, %k8
+    let %cm_sz = !m%cs_sz, %nc
+    let %rows = Y11(%rh_sz)
+    let %cells = Y11(%cm_sz)
+    w%tp, %k0, %nsym
+    w%tp, %k1, %k0
+    w%tp, %k2, %nc
+    w%tp, %k3, %nid
+    w%tp, %k4, %nlive
+    w%tp, %k5, %rcap
+    w%tp, %k6, %rows
+    w%tp, %k7, %cells
+    let %p_after_t = !a%pos, %k16
+    J@rlp(%k0, %p_after_t)
+  blk @rlp %ri:i %rp:i
+    let %lt = L%ri, %nlive
+    T+%lt ? @rone() : @tnxt()
+  blk @rone
+    let %wp = z%buf, %rp
+    let %rid_u = Y25(%wp, %k0)
+    let %rid = Ci%rid_u
+    let %rho = !m%ri, %k24
+    let %rhp = z%rows, %rho
+    w%rhp, %k0, %rid
+    w%rhp, %k1, %k1
+    w%rhp, %k2, %ri
+    let %cp0 = !a%rp, %k4
+    let %base = !m%ri, %nc
+    J@clp(%k0, %cp0)
+  blk @clp %ci:i %cp_off:i
+    let %lt = L%ci, %nc
+    T+%lt ? @cone() : @rnxt(%cp_off)
+  blk @cone
+    let %wp2 = z%buf, %cp_off
+    let %sid_u = Y25(%wp2, %k0)
+    let %sid = Ci%sid_u
+    let %cidx = !a%base, %ci
+    w%cells, %cidx, %sid
+    let %cp_n = !a%cp_off, %k4
+    let %ci1 = !a%ci, %k1
+    J@clp(%ci1, %cp_n)
+  blk @rnxt %rp_n:i
+    let %ri1 = !a%ri, %k1
+    J@rlp(%ri1, %rp_n)
+  blk @tnxt
+    let %ti1 = !a%ti, %k1
+    J@tlp(%ti1, %rp)
+  blk @done
+    w%db, %k0, %nt
+    Y8(%buf)
+    R%db
+
+fn ^ab_close v p
+  blk @entry %db:p
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k6 = ki6
+    let %k7 = ki7
+    let %k8 = ki8
+    let %nt = li%db, %k0
+    J@lp(%k0)
+  blk @lp %i:i
+    let %lt = L%i, %nt
+    T+%lt ? @ft() : @fin()
+  blk @ft
+    let %tp = c^ab_table_ptr(%db, %i)
+    let %rows = lp%tp, %k6
+    let %cells = lp%tp, %k7
+    Y8(%rows)
+    Y8(%cells)
+    let %i1 = !a%i, %k1
+    J@lp(%i1)
+  blk @fin
+    let %tabs = lp%db, %k2
+    let %ap = lp%db, %k3
+    let %it = lp%db, %k6
+    let %sy = lp%db, %k8
+    Y8(%tabs)
+    Y8(%ap)
+    Y8(%it)
+    Y8(%sy)
+    Y8(%db)
+    R
