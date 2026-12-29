@@ -1,0 +1,486 @@
+# apps/air_ocr/air_pdf_pgm.airs — Pure-Air PDF Image XObject -> PGM (P5) extractor
+# Reuses lib/inflate.airs (^inflate) for FlateDecode image streams.
+# Zero C, zero Python, zero PyMuPDF.
+#
+# Usage: air_pdf_pgm <input.pdf> <out_prefix>
+# Output stdout:
+#   pgm:<idx>:<w>x<h>:<out_prefix>_<idx>.pgm
+#   jpeg:<idx>:<w>x<h>  (for DCTDecode streams)
+
+fn ^main i
+  blk @entry
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k2 = ki2
+    let %k3 = ki3
+    let %k6 = ki6
+    let %k8 = ki8
+    let %k10 = ki10
+    let %k13 = ki13
+    let %k24 = ki24
+    let %np = kp0
+    let %argc = Y6()
+    let %need = L%argc, %k3
+    T-%need ? @usage() : @open()
+  blk @usage
+    let %u = ks"usage: air_pdf_pgm <input.pdf> <out_prefix>\n"
+    let %ul = ki45
+    Y10(%u, %ul)
+    R%k1
+  blk @open
+    let %pdf_p = Y7(%k1)
+    let %pfx = Y7(%k2)
+    let %mb = Y11(%k24)
+    let %sr = Y44(%pdf_p, %mb)
+    let %fsz = li%mb, %k1
+    Y8(%mb)
+    let %ok_s = E%sr, %k0
+    let %ok_l = G%fsz, %k10
+    let %ok = A%ok_s, %ok_l
+    T+%ok ? @rd() : @err()
+  blk @err
+    let %em = ks"error: failed to read PDF\n"
+    let %eml = ki26
+    Y10(%em, %eml)
+    R%k1
+  blk @rd
+    let %rb = ks"rb"
+    let %fp = Y1(%pdf_p, %rb)
+    let %bad = E%fp, %np
+    T-%bad ? @err() : @slurp()
+  blk @slurp
+    let %buf = Y0(%fsz)
+    let %nread = Y2(%buf, %fsz, %fp)
+    Y4(%fp)
+    let %pfx_len = c^pdf_strlen(%pfx)
+    let %s_str = ks"stream"
+    let %s_end = ks"endstream"
+    let %k9 = ki9
+    let %s_img = ks"/Image"
+    let %s_wid = ks"/Width"
+    let %s_hei = ks"/Height"
+    let %s_rgb = ks"/DeviceRGB"
+    let %s_flt = ks"/FlateDecode"
+    let %s_dct = ks"/DCTDecode"
+    let %k1024 = ki1024
+    let %out_path = Y0(%k1024)
+    let %dcap = ki33554432
+    let %dec_buf = Y0(%dcap)
+    J@lp(%k0, %k0)
+  blk @lp %pos:i %img_idx:i
+    # Find next "stream" token
+    let %so = c^pdf_find(%buf, %fsz, %pos, %s_str, %k6)
+    let %bad = L%so, %k0
+    T-%bad ? @done() : @chk_stream()
+  blk @chk_stream
+    # Verify not preceded by "end" (i.e. not "endstream")
+    let %ok_pre = G%so, %k2
+    T%ok_pre ? @pre_chk() : @stream_ok()
+  blk @pre_chk
+    let %pm3 = !s%so, %k3
+    let %s_end3 = ks"end"
+    let %cm = c^pdf_eq_at(%buf, %pm3, %s_end3, %k3)
+    let %is_end = N%cm, %k0
+    let %skip = !a%so, %k6
+    T%is_end ? @lp(%skip, %img_idx) : @stream_ok()
+  blk @stream_ok
+    # Find stream data start after "stream\r\n" or "stream\n"
+    let %p0 = !a%so, %k6
+    let %lt = L%p0, %fsz
+    T%lt ? @st_nl() : @done()
+  blk @st_nl
+    let %c0 = g%buf, %p0
+    let %iscr = E%c0, %k13
+    T%iscr ? @st_crlf() : @st_lf()
+  blk @st_crlf
+    let %p1 = !a%p0, %k1
+    let %c1 = g%buf, %p1
+    let %isnl = E%c1, %k10
+    let %ds_off = !a%p0, %k2
+    T%isnl ? @find_end(%ds_off) : @lp(%p1, %img_idx)
+  blk @st_lf
+    let %isnl = E%c0, %k10
+    let %ds_off = !a%p0, %k1
+    T%isnl ? @find_end(%ds_off) : @lp(%ds_off, %img_idx)
+  blk @find_end %dstart:i
+    let %eo = c^pdf_find(%buf, %fsz, %dstart, %s_end, %k9)
+    let %bad = L%eo, %k0
+    T-%bad ? @done() : @chk_dict()
+  blk @chk_dict
+    let %nxt_pos = !a%eo, %k9
+    # Trim trailing CR/LF before endstream
+    let %has1 = G%eo, %dstart
+    T%has1 ? @trim_e1() : @dict_scan(%eo)
+  blk @trim_e1
+    let %em1 = !s%eo, %k1
+    let %ce1 = g%buf, %em1
+    let %islf = E%ce1, %k10
+    let %e_a = Q%islf, %em1, %eo
+    let %has2 = G%e_a, %dstart
+    T%has2 ? @trim_e2() : @dict_scan(%e_a)
+  blk @trim_e2
+    let %em2 = !s%e_a, %k1
+    let %ce2 = g%buf, %em2
+    let %iscr = E%ce2, %k13
+    let %e_b = Q%iscr, %em2, %e_a
+    J@dict_scan(%e_b)
+  blk @dict_scan %d_end:i
+    let %dlen = !s%d_end, %dstart
+    # Scan up to 512 bytes before "stream" for object dictionary
+    let %k512 = ki512
+    let %gt512 = G%so, %k512
+    let %ds0 = !s%so, %k512
+    let %dict_st = Q%gt512, %ds0, %k0
+    let %dict_ln = !s%so, %dict_st
+    let %dict_p = z%buf, %dict_st
+    let %is_img = c^pdf_find(%dict_p, %dict_ln, %k0, %s_img, %k6)
+    let %ok_i = G%is_img, %k0
+    let %ok_i0 = E%is_img, %k0
+    let %img_b = O%ok_i, %ok_i0
+    T%img_b ? @parse_wh() : @lp(%nxt_pos, %img_idx)
+  blk @parse_wh
+    let %k7 = ki7
+    let %w = c^pdf_dict_int(%dict_p, %dict_ln, %s_wid, %k6)
+    let %h = c^pdf_dict_int(%dict_p, %dict_ln, %s_hei, %k7)
+    let %gw = G%w, %k0
+    let %gh = G%h, %k0
+    let %ok_wh = A%gw, %gh
+    T%ok_wh ? @chk_enc() : @lp(%nxt_pos, %img_idx)
+  blk @chk_enc
+    let %s_d = ks"/DCTDecode"
+    let %k12 = ki12
+    let %k10_l = ki10
+    let %is_dct = c^pdf_find(%dict_p, %dict_ln, %k0, %s_dct, %k10_l)
+    let %db0 = G%is_dct, %k0
+    let %db1 = E%is_dct, %k0
+    let %dct_b = O%db0, %db1
+    T%dct_b ? @report_jpeg() : @chk_flt()
+  blk @report_jpeg
+    let %sj = ks"jpeg:"
+    let %k5 = ki5
+    Y9(%sj, %k5)
+    x^pdf_print_i64(%img_idx)
+    let %sc = ks":"
+    Y9(%sc, %k1)
+    x^pdf_print_i64(%w)
+    let %sx = ks"x"
+    Y9(%sx, %k1)
+    x^pdf_print_i64(%h)
+    let %snl = ks"\n"
+    Y9(%snl, %k1)
+    let %ii1 = !a%img_idx, %k1
+    J@lp(%nxt_pos, %ii1)
+  blk @chk_flt
+    let %k12 = ki12
+    let %is_rgb_p = c^pdf_find(%dict_p, %dict_ln, %k0, %s_rgb, %k10)
+    let %rb0 = G%is_rgb_p, %k0
+    let %rb1 = E%is_rgb_p, %k0
+    let %is_rgb = O%rb0, %rb1
+    let %is_flt_p = c^pdf_find(%dict_p, %dict_ln, %k0, %s_flt, %k12)
+    let %fb0 = G%is_flt_p, %k0
+    let %fb1 = E%is_flt_p, %k0
+    let %is_flt = O%fb0, %fb1
+    let %src_p = z%buf, %dstart
+    T%is_flt ? @do_inflate() : @raw_px(%src_p, %dlen)
+  blk @do_inflate
+    # Skip 2-byte zlib header (0x78 xx)
+    let %ok_z = G%dlen, %k2
+    T%ok_z ? @inf_go() : @lp(%nxt_pos, %img_idx)
+  blk @inf_go
+    let %zp = z%src_p, %k2
+    let %zl = !s%dlen, %k2
+    let %ilen = c^inflate(%zp, %zl, %dec_buf, %dcap)
+    let %ok_inf = G%ilen, %k0
+    T%ok_inf ? @raw_px(%dec_buf, %ilen) : @lp(%nxt_pos, %img_idx)
+  blk @raw_px %px_p:p %px_len:i
+    let %npx = !m%w, %h
+    let %rgb_need = !m%npx, %k3
+    # Build output filename: <prefix>_<idx>.pgm
+    let %fn_len = c^pdf_make_name(%out_path, %pfx, %pfx_len, %img_idx)
+    let %wb = ks"wb"
+    let %op = Y1(%out_path, %wb)
+    let %obad = E%op, %np
+    T-%obad ? @lp(%nxt_pos, %img_idx) : @wr_hdr()
+  blk @wr_hdr
+    let %s_p5 = ks"P5\n"
+    Y3(%s_p5, %k3, %op)
+    x^pdf_fwrite_i64(%op, %w)
+    let %s_sp = ks" "
+    Y3(%s_sp, %k1, %op)
+    x^pdf_fwrite_i64(%op, %h)
+    let %s_max = ks"\n255\n"
+    let %k5 = ki5
+    Y3(%s_max, %k5, %op)
+    # If RGB and enough bytes, convert to grayscale
+    let %ok_rgb_len = G%px_len, %rgb_need
+    let %eq_rgb_len = E%px_len, %rgb_need
+    let %has_rgb = O%ok_rgb_len, %eq_rgb_len
+    let %use_rgb = A%is_rgb, %has_rgb
+    T%use_rgb ? @wr_rgb() : @wr_gray()
+  blk @wr_rgb
+    let %gbuf = Y0(%npx)
+    J@rgblp(%k0)
+  blk @rgblp %pi:i
+    let %lt = L%pi, %npx
+    T+%lt ? @rgb_one() : @rgb_end()
+  blk @rgb_one
+    let %o3 = !m%pi, %k3
+    let %r = g%px_p, %o3
+    let %o3g = !a%o3, %k1
+    let %gv = g%px_p, %o3g
+    let %o3b = !a%o3, %k2
+    let %bv = g%px_p, %o3b
+    let %k77 = ki77
+    let %k150 = ki150
+    let %k29 = ki29
+    let %rw = !m%r, %k77
+    let %gw = !m%gv, %k150
+    let %bw = !m%bv, %k29
+    let %rg = !a%rw, %gw
+    let %sum = !a%rg, %bw
+    let %luma = H%sum, %k8
+    p%gbuf, %pi, %luma
+    let %pi1 = !a%pi, %k1
+    J@rgblp(%pi1)
+  blk @rgb_end
+    Y3(%gbuf, %npx, %op)
+    Y8(%gbuf)
+    J@wr_done()
+  blk @wr_gray
+    Y3(%px_p, %npx, %op)
+    J@wr_done()
+  blk @wr_done
+    Y4(%op)
+    let %spgm = ks"pgm:"
+    let %k4 = ki4
+    Y9(%spgm, %k4)
+    x^pdf_print_i64(%img_idx)
+    let %sc = ks":"
+    Y9(%sc, %k1)
+    x^pdf_print_i64(%w)
+    let %sx = ks"x"
+    Y9(%sx, %k1)
+    x^pdf_print_i64(%h)
+    Y9(%sc, %k1)
+    Y9(%out_path, %fn_len)
+    let %snl = ks"\n"
+    Y9(%snl, %k1)
+    let %ii1 = !a%img_idx, %k1
+    J@lp(%nxt_pos, %ii1)
+  blk @done
+    Y8(%buf)
+    Y8(%out_path)
+    Y8(%dec_buf)
+    R%k0
+
+fn ^pdf_strlen i p
+  blk @entry %s:p
+    let %k0 = ki0
+    let %k1 = ki1
+    J@lp(%k0)
+  blk @lp %i:i
+    let %b = g%s, %i
+    let %z = E%b, %k0
+    T%z ? @dn() : @adv()
+  blk @adv
+    let %i1 = !a%i, %k1
+    J@lp(%i1)
+  blk @dn
+    R%i
+
+fn ^pdf_eq_at i p i p i
+  blk @entry %hay:p %pos:i %ndl:p %m:i
+    let %p = z%hay, %pos
+    let %cm = Y15(%p, %ndl, %m)
+    let %k0 = ki0
+    let %eq = E%cm, %k0
+    let %r = Ci%eq
+    R%r
+
+fn ^pdf_find i p i i p i
+  blk @entry %hay:p %n:i %start:i %ndl:p %m:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %lim = !s%n, %m
+    let %lim1 = !a%lim, %k1
+    J@lp(%start)
+  blk @lp %i:i
+    let %lt = L%i, %lim1
+    T+%lt ? @cmp() : @miss()
+  blk @cmp
+    let %hp = z%hay, %i
+    let %cm = Y15(%hp, %ndl, %m)
+    let %eq = E%cm, %k0
+    T%eq ? @hit() : @adv()
+  blk @hit
+    R%i
+  blk @adv
+    let %i1 = !a%i, %k1
+    J@lp(%i1)
+  blk @miss
+    let %km1 = ki-1
+    R%km1
+
+# Parse integer value after key in PDF dictionary (e.g. "/Width 640").
+fn ^pdf_dict_int i p i p i
+  blk @entry %dict:p %dlen:i %key:p %klen:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k10 = ki10
+    let %k32 = ki32
+    let %k48 = ki48
+    let %k57 = ki57
+    let %ko = c^pdf_find(%dict, %dlen, %k0, %key, %klen)
+    let %bad = L%ko, %k0
+    T-%bad ? @miss() : @ws(%ko)
+  blk @ws %p0:i
+    let %p = !a%p0, %klen
+    J@wlp(%p)
+  blk @wlp %p:i
+    let %lt = L%p, %dlen
+    T+%lt ? @wc() : @miss()
+  blk @wc
+    let %c = g%dict, %p
+    let %le = L%c, %k32
+    let %eq = E%c, %k32
+    let %isws = O%le, %eq
+    let %p1 = !a%p, %k1
+    T%isws ? @wlp(%p1) : @num(%p, %k0)
+  blk @num %p:i %acc:i
+    let %lt = L%p, %dlen
+    T+%lt ? @nc() : @done(%acc)
+  blk @nc
+    let %c = g%dict, %p
+    let %g = G%c, %k48
+    let %ge = E%c, %k48
+    let %l = L%c, %k57
+    let %le = E%c, %k57
+    let %lo = O%g, %ge
+    let %hi = O%l, %le
+    let %isd = A%lo, %hi
+    T%isd ? @na() : @done(%acc)
+  blk @na
+    let %dv = !s%c, %k48
+    let %m = !m%acc, %k10
+    let %nacc = !a%m, %dv
+    let %p1 = !a%p, %k1
+    J@num(%p1, %nacc)
+  blk @done %v:i
+    R%v
+  blk @miss
+    let %km1 = ki-1
+    R%km1
+
+fn ^pdf_make_name i p p i i
+  blk @entry %out:p %pfx:p %plen:i %idx:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k4 = ki4
+    let %k10 = ki10
+    let %k48 = ki48
+    let %k95 = ki95
+    Y13(%out, %pfx, %plen)
+    p%out, %plen, %k95
+    let %p1 = !a%plen, %k1
+    # Format idx digits into temp
+    let %k32 = ki32
+    let %tmp = Y0(%k32)
+    let %is0 = E%idx, %k0
+    T%is0 ? @z0() : @dl(%idx, %k32)
+  blk @z0
+    p%out, %p1, %k48
+    let %p2 = !a%p1, %k1
+    J@ext(%p2)
+  blk @dl %v:i %pos:i
+    let %gt = G%v, %k0
+    T+%gt ? @ds() : @de()
+  blk @ds
+    let %q = !d%v, %k10
+    let %rm = r%v, %k10
+    let %ch = !a%rm, %k48
+    let %np = !s%pos, %k1
+    p%tmp, %np, %ch
+    J@dl(%q, %np)
+  blk @de
+    let %nlen = !s%k32, %pos
+    let %src = z%tmp, %pos
+    let %dst = z%out, %p1
+    Y13(%dst, %src, %nlen)
+    let %p2 = !a%p1, %nlen
+    J@ext(%p2)
+  blk @ext %pe:i
+    Y8(%tmp)
+    let %s_ext = ks".pgm"
+    let %dst = z%out, %pe
+    let %k5 = ki5
+    Y13(%dst, %s_ext, %k5)
+    let %tot = !a%pe, %k4
+    R%tot
+
+fn ^pdf_print_i64 v i
+  blk @entry %n:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k10 = ki10
+    let %k32 = ki32
+    let %k48 = ki48
+    let %buf = Y0(%k32)
+    let %is0 = E%n, %k0
+    T-%is0 ? @zero() : @lp(%n, %k32)
+  blk @zero
+    let %p = ki31
+    p%buf, %p, %k48
+    let %bp = z%buf, %p
+    Y9(%bp, %k1)
+    Y8(%buf)
+    R
+  blk @lp %v:i %pos:i
+    let %gt = G%v, %k0
+    T+%gt ? @step() : @emit()
+  blk @step
+    let %q = !d%v, %k10
+    let %rm = r%v, %k10
+    let %ch = !a%rm, %k48
+    let %p1 = !s%pos, %k1
+    p%buf, %p1, %ch
+    J@lp(%q, %p1)
+  blk @emit
+    let %len = !s%k32, %pos
+    let %bp = z%buf, %pos
+    Y9(%bp, %len)
+    Y8(%buf)
+    R
+
+fn ^pdf_fwrite_i64 v p i
+  blk @entry %fp:p %n:i
+    let %k0 = ki0
+    let %k1 = ki1
+    let %k10 = ki10
+    let %k32 = ki32
+    let %k48 = ki48
+    let %buf = Y0(%k32)
+    let %is0 = E%n, %k0
+    T-%is0 ? @zero() : @lp(%n, %k32)
+  blk @zero
+    let %p = ki31
+    p%buf, %p, %k48
+    let %bp = z%buf, %p
+    Y3(%bp, %k1, %fp)
+    Y8(%buf)
+    R
+  blk @lp %v:i %pos:i
+    let %gt = G%v, %k0
+    T+%gt ? @step() : @emit()
+  blk @step
+    let %q = !d%v, %k10
+    let %rm = r%v, %k10
+    let %ch = !a%rm, %k48
+    let %p1 = !s%pos, %k1
+    p%buf, %p1, %ch
+    J@lp(%q, %p1)
+  blk @emit
+    let %len = !s%k32, %pos
+    let %bp = z%buf, %pos
+    Y3(%bp, %len, %fp)
+    Y8(%buf)
+    R
